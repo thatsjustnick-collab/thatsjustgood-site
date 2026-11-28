@@ -35,6 +35,8 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://localhost:${PORT}`);
   if (url.pathname === "/__outbox") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify(getOutbox())); }
   if (url.pathname.startsWith("/dev-photos/")) {
+    const saved = globalThis.__TJG_DB?.photos?.[decodeURIComponent(url.pathname.slice("/dev-photos/".length))];
+    if (saved?.bytes) { res.writeHead(200, { "content-type": saved.contentType }); return res.end(saved.bytes); }
     res.writeHead(200, { "content-type": "image/svg+xml" });
     return res.end(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300"><rect width="400" height="300" fill="#8ED1FC"/><text x="200" y="160" text-anchor="middle" font-family="Arial" font-size="22" fill="#13294B">Uploaded photo</text></svg>`);
   }

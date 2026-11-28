@@ -13,6 +13,7 @@ Keys never go in this repository or in a chat. They go only into Netlify (step 4
 1. Create the project at https://supabase.com/dashboard/new: name `thatsjustgood`, region **East US**.
 2. Create the tables: open https://supabase.com/dashboard/project/_/sql/new, paste everything from
    [`supabase/schema.sql`](supabase/schema.sql), and click **Run**.
+   Run it again any time the site gets new features (like the Hub's projects and photos). It's safe to rerun and keeps your data.
 3. Set the sign-in links: https://supabase.com/dashboard/project/_/auth/url-configuration
    - Site URL: `https://thatsjustgood.com`
    - Redirect URLs: add `https://thatsjustgood.com/admin`, `https://hub.thatsjustgood.com/**` and `https://thatsjustgood.com/hub/**`

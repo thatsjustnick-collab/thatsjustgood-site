@@ -1,5 +1,5 @@
-// My Impact Hub badges, earned from verified hours only (never from dollar amounts).
-// Shared by the server (to award) and the app (to show what's next).
+// My Impact Hub badges, earned from verified activity only (never from dollar amounts).
+// Also the shared lists of activity types, ideas for each cause and skills.
 
 export const HUB_CAUSES = [
   ["hunger", "Hunger", "HUNGER", "Hunger Fighter"],
@@ -14,6 +14,54 @@ export const HUB_CAUSES = [
   ["arts", "Arts and culture", "ARTS", "Arts Ally"],
   ["other", "Something else", null, null],
 ];
+
+// Three ways to log: time spent, a one-time act of good, or an ongoing commitment.
+export const ENTRY_KINDS = {
+  hours: "Time I spent",
+  act: "Something I did",
+  ongoing: "Ongoing commitment",
+};
+
+// Ideas shown after someone picks a cause: [kind, activity, unit for "How many?"]
+export const HUB_IDEAS = {
+  animals: [["ongoing", "Fostered a pet", "pets"], ["act", "Rescued an animal", "animals"], ["act", "Drove a rescue transport", "animals"], ["act", "Adopted from a shelter", "pets"], ["hours", "Walked dogs at a shelter", ""], ["act", "Trapped, neutered and returned a cat", "cats"]],
+  hunger: [["hours", "Sorted food at a food bank", ""], ["act", "Delivered meals", "meals"], ["act", "Ran a food drive", "pounds"], ["ongoing", "Weekly meal delivery route", "meals"]],
+  education: [["ongoing", "Tutored a student", "students"], ["ongoing", "Mentored a student", "students"], ["act", "Read to a class", "kids"], ["act", "Collected school supplies", "backpacks"]],
+  environment: [["act", "Planted trees", "trees"], ["act", "Picked up litter", "bags"], ["ongoing", "Adopted a park or trail", ""], ["hours", "Cleaned up a creek or beach", ""]],
+  health: [["act", "Gave blood", "times"], ["act", "Joined the bone marrow registry", ""], ["ongoing", "Visited patients at a hospital", "visits"], ["act", "Made care kits", "kits"]],
+  seniors: [["ongoing", "Visited a senior neighbor", "visits"], ["act", "Ran errands for a senior", "errands"], ["act", "Wrote cards for a senior home", "cards"]],
+  kids: [["ongoing", "Coached a youth team", "kids"], ["ongoing", "Mentored a young person", "kids"], ["hours", "Helped at a camp", ""], ["act", "Collected toys", "toys"]],
+  housing: [["hours", "Built or repaired a home", ""], ["hours", "Served at a shelter", ""], ["act", "Put together welcome kits", "kits"]],
+  relief: [["act", "Packed relief kits", "kits"], ["hours", "Helped clean up after a storm", ""], ["ongoing", "Trained as a disaster volunteer", ""]],
+  arts: [["act", "Performed for a good cause", "shows"], ["ongoing", "Taught an art or music class", "students"], ["hours", "Helped at a museum or theater", ""]],
+  other: [["act", "Helped a neighbor", "people"], ["hours", "Volunteered at an event", ""]],
+};
+
+// Skills for skills-based (pro bono) projects
+export const HUB_SKILLS = [
+  "Design", "Marketing and social media", "Writing and editing", "Photo and video", "Websites and tech", "Data and analytics",
+  "Accounting and finance", "Legal", "HR and recruiting", "Strategy and planning", "Event planning", "Teaching and coaching",
+  "Healthcare", "Construction and trades", "Translation", "Something else",
+];
+
+/** Days an ongoing commitment has run, up to `until` (YYYY-MM-DD) or today. */
+export function commitmentDays(e, until) {
+  if (e.kind !== "ongoing") return 0;
+  const end = e.end_date || until || new Date().toISOString().slice(0, 10);
+  return Math.max(1, Math.round((Date.parse(end) - Date.parse(e.date)) / 86400000) + 1);
+}
+
+/** Short words for what an entry adds up to: "2 hours", "3 pets", "6 weeks". */
+export function entryAmount(e) {
+  const parts = [];
+  if (e.quantity) parts.push(`${e.quantity} ${e.unit || (e.quantity === 1 ? "time" : "times")}`);
+  if (e.kind === "ongoing") {
+    const d = commitmentDays(e);
+    parts.push(d >= 14 ? `${Math.round(d / 7)} weeks` : `${d} ${d === 1 ? "day" : "days"}`);
+  }
+  if (Number(e.hours) > 0) parts.push(`${Number(e.hours)} ${Number(e.hours) === 1 ? "hour" : "hours"}`);
+  return parts.join(", ") || "Act of good";
+}
 
 const MILESTONES = [
   [1, "1", "First Good", "spark"], [10, "10", "Getting Started", "spark"], [25, "25", "Quarter Century", "spark"],
@@ -41,22 +89,44 @@ const DAYS = { mlk: ["MLK", "MLK Day of Service", "Serve on MLK Day"], earth: ["
 export const isVerified = (e) => e.status === "verified" || e.approval === "approved";
 
 /** Every badge with earned true/false and progress, for one person's entries. */
-export function personalBadges(entries) {
+export function personalBadges(entries, projects = []) {
   const v = entries.filter(isVerified);
   const total = v.reduce((s, e) => s + Number(e.hours), 0);
   const out = [];
   for (const [n, label, name, tier] of MILESTONES) out.push({ code: `hours-${n}`, group: "Milestones", label, name, tier, how: n === 1 ? "Your first verified hour" : `${n.toLocaleString("en-US")} verified hours`, earned: total >= n, progress: Math.min(1, total / n) });
 
-  const byCause = {};
-  for (const e of v) if (e.cause) byCause[e.cause] = (byCause[e.cause] || 0) + Number(e.hours);
+  const byCause = {}, actsByCause = {};
+  for (const e of v) if (e.cause) {
+    byCause[e.cause] = (byCause[e.cause] || 0) + Number(e.hours);
+    if (e.kind === "act" || e.kind === "ongoing") actsByCause[e.cause] = (actsByCause[e.cause] || 0) + 1;
+  }
+  const causeDone = {};
   for (const [code, label, short, name] of HUB_CAUSES) {
     if (!short) continue;
-    const h = byCause[code] || 0;
-    out.push({ code: `cause-${code}`, group: "Causes", label: short, name, tier: "cause", how: `10 hours helping with ${label.toLowerCase()}`, earned: h >= 10, progress: Math.min(1, h / 10), stars: h >= 100 ? 3 : h >= 50 ? 2 : h >= 10 ? 1 : 0 });
+    const h = byCause[code] || 0, a = actsByCause[code] || 0;
+    const progress = Math.min(1, Math.max(h / 10, a / 3));
+    causeDone[code] = progress >= 1;
+    out.push({ code: `cause-${code}`, group: "Causes", label: short, name, tier: "cause", how: `10 hours or 3 acts helping with ${label.toLowerCase()}`, earned: progress >= 1, progress, stars: h >= 100 ? 3 : h >= 50 ? 2 : progress >= 1 ? 1 : 0 });
   }
-  const causes10 = Object.values(byCause).filter((h) => h >= 10).length;
-  out.push({ code: "causes-3", group: "Causes", label: "3X", name: "3 Causes Strong", tier: "spark", how: "10 hours in 3 different causes", earned: causes10 >= 3, progress: Math.min(1, causes10 / 3) });
-  out.push({ code: "causes-5", group: "Causes", label: "5X", name: "Cause Explorer", tier: "shine", how: "10 hours in 5 different causes", earned: causes10 >= 5, progress: Math.min(1, causes10 / 5) });
+  const causes10 = Object.values(causeDone).filter(Boolean).length;
+  out.push({ code: "causes-3", group: "Causes", label: "3X", name: "3 Causes Strong", tier: "spark", how: "Earn 3 different cause badges", earned: causes10 >= 3, progress: Math.min(1, causes10 / 3) });
+  out.push({ code: "causes-5", group: "Causes", label: "5X", name: "Cause Explorer", tier: "shine", how: "Earn 5 different cause badges", earned: causes10 >= 5, progress: Math.min(1, causes10 / 5) });
+
+  // Acts of good and ongoing commitments
+  const acts = v.filter((e) => e.kind === "act" || e.kind === "ongoing");
+  const longest = Math.max(0, ...v.filter((e) => e.kind === "ongoing").map((e) => commitmentDays(e)));
+  const fosters = v.filter((e) => e.kind === "ongoing" && e.cause === "animals").reduce((n, e) => n + (Number(e.quantity) || 1), 0);
+  const rescues = v.filter((e) => e.kind === "act" && e.cause === "animals").reduce((n, e) => n + (Number(e.quantity) || 1), 0);
+  const actBadges = [
+    ["act-1", "ACT", "Act of Good", "spark", "Your first confirmed act of good", acts.length, 1],
+    ["act-10", "10X", "Good Habit", "shine", "10 confirmed acts of good", acts.length, 10],
+    ["commit-30", "30D", "Committed", "shine", "An ongoing commitment of 30 days or more", longest, 30],
+    ["commit-365", "1YR", "All In", "glow", "An ongoing commitment that lasts a year", longest, 365],
+    ["foster-1", "FOSTER", "Foster Hero", "cause", "Foster an animal", fosters, 1],
+    ["foster-5", "5 PAWS", "Foster Family", "glow", "Foster 5 animals", fosters, 5],
+    ["rescue-1", "RESCUE", "Rescue Ranger", "cause", "Rescue or transport an animal", rescues, 1],
+  ];
+  for (const [c, label, name, tier, how, have, need] of actBadges) out.push({ code: c, group: "Acts of good", label, name, tier, how, earned: have >= need, progress: Math.min(1, have / need) });
 
   // Consistency: longest run of months in a row with verified service
   const months = [...new Set(v.map((e) => e.date.slice(0, 7)))].sort();
@@ -70,6 +140,16 @@ export function personalBadges(entries) {
   for (const [n, label, name] of [[3, "3MO", "Show Up"], [6, "6MO", "Steady"], [12, "12MO", "Every Month"]]) out.push({ code: `streak-${n}`, group: "Consistency", label, name, tier: "streak", how: `Serve ${n} months in a row`, earned: best >= n, progress: Math.min(1, best / n) });
   const weekends = v.filter((e) => [0, 6].includes(new Date(e.date + "T12:00:00Z").getUTCDay())).length;
   out.push({ code: "weekend-10", group: "Consistency", label: "SAT", name: "Weekend Warrior", tier: "streak", how: "10 weekend shifts", earned: weekends >= 10, progress: Math.min(1, weekends / 10) });
+
+  // Skills-based projects
+  const proHours = v.filter((e) => e.project_id).reduce((n, e) => n + Number(e.hours), 0);
+  const doneProjects = (projects || []).filter((p) => p.status === "completed").length;
+  for (const [c, label, name, tier, how, have, need] of [
+    ["skills-10", "PRO", "Skills for Good", "spark", "10 confirmed hours on skills projects", proHours, 10],
+    ["skills-50", "PRO 50", "Pro Bono Pro", "glow", "50 confirmed hours on skills projects", proHours, 50],
+    ["project-1", "DONE", "Project Complete", "shine", "Finish a skills project", doneProjects, 1],
+    ["project-3", "3 DONE", "Go-To Expert", "glow", "Finish 3 skills projects", doneProjects, 3],
+  ]) out.push({ code: c, group: "Skills projects", label, name, tier, how, earned: have >= need, progress: Math.min(1, have / need) });
 
   const days = new Set(v.map((e) => specialDay(e.date)).filter(Boolean));
   for (const [k, [label, name, how]] of Object.entries(DAYS)) out.push({ code: `day-${k}`, group: "Days of Service", label, name, tier: "day", how, earned: days.has(k), progress: days.has(k) ? 1 : 0 });

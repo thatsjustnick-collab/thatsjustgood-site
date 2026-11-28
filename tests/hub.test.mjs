@@ -129,3 +129,95 @@ test("website leads are saved for the dashboard and can be invited", async () =>
   assert.ok(getOutbox().some((m) => m.to === "jordan@example.com"));
   assert.equal(leads.find((l) => l.kind === "partners").organization, "Northwind");
 });
+
+test("acts of good, ongoing commitments like fostering, photos, memory book and Unwrapped", async () => {
+  await call("POST", "/api/hub/me", { name: "Ava King", age_ok: true }, "ava@example.com");
+  const h = (await call("GET", "/api/hub/home", null, "ava@example.com")).data;
+  assert.ok(h.ideas.animals.some(([k, a]) => k === "ongoing" && /foster/i.test(a)), "foster idea for animals");
+  assert.ok(h.skills.includes("Design"));
+
+  // A foster: ongoing, no hours needed, counts pets; end date can't be before the start
+  assert.equal((await call("POST", "/api/hub/entries", { kind: "ongoing", activity: "Fostered a pup", cause: "animals", date: day(40), end_date: day(50), honor: true }, "ava@example.com")).status, 400);
+  const foster = (await call("POST", "/api/hub/entries", { kind: "ongoing", activity: "Fostered a litter of puppies", cause: "animals", org_name: "Paws Rescue", date: day(45), quantity: 3, unit: "pups", supervisor_email: "lee@paws.org", honor: true }, "ava@example.com")).data.entry;
+  assert.equal(foster.kind, "ongoing");
+  assert.equal(foster.hours, 0);
+  assert.match(foster.amount, /3 pups, 7 weeks/);
+  assert.match(getOutbox().find((m) => m.to === "lee@paws.org").subject, /activity/);
+  await call("POST", `/api/hub/confirm/${foster.verify_token}`, { decision: "confirm" });
+  // Mark it finished
+  const done = (await call("PATCH", `/api/hub/entries/${foster.id}`, { end_date: day(1) }, "ava@example.com")).data.entry;
+  assert.equal(done.end_date, day(1));
+
+  // A one-time act: a rescue, hours optional; time entries still need hours
+  const rescue = (await call("POST", "/api/hub/entries", { kind: "act", activity: "Rescued a pup from the highway", cause: "animals", date: day(3), honor: true }, "ava@example.com")).data.entry;
+  assert.equal(rescue.amount, "Act of good");
+  assert.equal((await call("POST", "/api/hub/entries", { kind: "hours", activity: "Shelter shift", date: day(3), honor: true }, "ava@example.com")).status, 400);
+
+  // Up to 3 photos per activity, then removable
+  const px = { content_type: "image/jpeg", data_base64: Buffer.from("fakejpeg").toString("base64") };
+  for (let i = 0; i < 3; i++) assert.equal((await call("POST", `/api/hub/entries/${rescue.id}/photo`, px, "ava@example.com")).status, 200);
+  const fourth = await call("POST", `/api/hub/entries/${rescue.id}/photo`, px, "ava@example.com");
+  assert.equal(fourth.status, 400);
+  assert.match(fourth.data.error, /up to 3/);
+  const less = (await call("DELETE", `/api/hub/entries/${rescue.id}/photos/0`, null, "ava@example.com")).data.entry;
+  assert.equal(less.photos.length, 2);
+
+  // Badges: foster and act badges come from confirmed activity only
+  const b = (await call("GET", "/api/hub/badges", null, "ava@example.com")).data.badges;
+  assert.ok(b.find((x) => x.code === "foster-1").earned);
+  assert.ok(b.find((x) => x.code === "commit-30").earned);
+  assert.ok(!b.find((x) => x.code === "rescue-1").earned, "unconfirmed rescue doesn't count yet");
+
+  // Memory book groups photos by month
+  const mem = (await call("GET", "/api/hub/memories", null, "ava@example.com")).data;
+  assert.equal(mem.months.flatMap((m) => m.items).length, 1);
+  assert.equal(mem.months[0].items[0].photos.length, 2);
+
+  // Unwrapped for this year
+  const u = (await call("GET", `/api/hub/unwrapped/${new Date().getUTCFullYear()}`, null, "ava@example.com")).data;
+  assert.equal(u.acts, 1);
+  assert.equal(u.commitments, 1);
+  assert.ok(u.commitment_days >= 30);
+  assert.equal(u.top_cause.label, "Animals");
+  assert.equal(u.persona, "The Pet Protector");
+  assert.equal(u.photos.length, 2);
+  assert.ok(u.badges.some((x) => x.code === "foster-1"));
+  assert.equal((await call("GET", `/api/hub/unwrapped/${new Date().getUTCFullYear() + 1}`, null, "ava@example.com")).status, 400);
+});
+
+test("skills-based projects", async () => {
+  await call("POST", "/api/hub/me", { name: "Jordan Ellis", age_ok: true }, "jordan@example.com");
+  await call("POST", "/api/hub/me", { name: "Sam Tran", age_ok: true }, "sam@example.com");
+  assert.equal((await call("POST", "/api/hub/projects", { title: "Logo", skill: "Juggling" }, "jordan@example.com")).status, 400);
+  const p = (await call("POST", "/api/hub/projects", { title: "New logo for Paws Rescue", skill: "Design", org_name: "Paws Rescue", cause: "animals" }, "jordan@example.com")).data.project;
+  assert.equal(p.status, "active");
+  // Someone else can't see it or log to it
+  assert.equal((await call("GET", `/api/hub/projects/${p.id}`, null, "sam@example.com")).status, 404);
+  assert.equal((await call("POST", "/api/hub/entries", { activity: "Sketches", date: day(5), hours: 2, project_id: p.id, honor: true }, "sam@example.com")).status, 404);
+  // Log sessions; org and cause come from the project
+  const s1 = (await call("POST", "/api/hub/entries", { activity: "Logo sketches", date: day(5), hours: 4, project_id: p.id, supervisor_email: "kim@paws.org", honor: true }, "jordan@example.com")).data.entry;
+  assert.equal(s1.cause, "animals");
+  assert.equal(s1.org_name, "Paws Rescue");
+  await call("POST", `/api/hub/confirm/${s1.verify_token}`, { decision: "confirm" });
+  await call("POST", "/api/hub/entries", { activity: "Final files", date: day(2), hours: 6, project_id: p.id, honor: true }, "jordan@example.com");
+  const v = (await call("GET", `/api/hub/projects/${p.id}`, null, "jordan@example.com")).data.project;
+  assert.equal(v.total_hours, 10);
+  assert.equal(v.verified_hours, 4);
+  assert.equal(v.sessions, 2);
+  // Can't delete with hours logged; completing needs what was delivered
+  assert.equal((await call("DELETE", `/api/hub/projects/${p.id}`, null, "jordan@example.com")).status, 400);
+  assert.equal((await call("PATCH", `/api/hub/projects/${p.id}`, { status: "completed" }, "jordan@example.com")).status, 400);
+  assert.equal((await call("PATCH", `/api/hub/projects/${p.id}`, { status: "completed", outcome: "Logo", outcome_url: "javascript:alert(1)" }, "jordan@example.com")).status, 400);
+  const c = (await call("PATCH", `/api/hub/projects/${p.id}`, { status: "completed", outcome: "A new logo and adoption flyer template", outcome_url: "https://example.com/paws" }, "jordan@example.com")).data.project;
+  assert.equal(c.status, "completed");
+  const b = (await call("GET", "/api/hub/badges", null, "jordan@example.com")).data.badges;
+  assert.ok(b.find((x) => x.code === "project-1").earned);
+  // Completed projects land on the transcript
+  const prof = (await call("GET", "/api/admin/hub", null, "admin")).data.people.find((x) => x.email === "jordan@example.com");
+  await call("PATCH", `/api/admin/hub/people/${prof.id}`, { plan: "verified" }, "admin");
+  const t = (await call("POST", "/api/hub/transcripts", {}, "jordan@example.com")).data;
+  const tv = (await call("GET", `/api/hub/verify/${t.code}`)).data;
+  assert.equal(tv.projects.length, 1);
+  assert.equal(tv.projects[0].skill, "Design");
+  assert.equal(tv.projects[0].hours, 4, "only confirmed hours count on the transcript");
+});

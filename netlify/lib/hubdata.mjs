@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { getStore } from "./store.mjs";
 
-const TABLES = ["hub_profiles", "hub_groups", "hub_members", "hub_entries", "hub_transcripts", "leads"];
+const TABLES = ["hub_profiles", "hub_groups", "hub_members", "hub_entries", "hub_projects", "hub_transcripts", "leads"];
 const now = () => new Date().toISOString();
 const clone = (x) => (x == null ? x : JSON.parse(JSON.stringify(x)));
 

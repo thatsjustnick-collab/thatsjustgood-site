@@ -78,7 +78,7 @@ function memoryStore() {
     },
     photos: {
       async upload(path, bytes, contentType) {
-        db.photos[path] = { contentType, size: bytes.length };
+        db.photos[path] = { contentType, size: bytes.length, bytes };
         return `/dev-photos/${path}`;
       },
     },

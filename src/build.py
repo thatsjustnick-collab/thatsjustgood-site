@@ -21,7 +21,7 @@ PAGES = [
     ("partners", "partners.html", "For Companies", "Corporate Impact Partners & the Good Council | That's Just Good",
      "Join the Corporate Good Council or hire That's Just Good to design and run your company's volunteer program, from team events to company-wide Days of Service."),
     ("impact-hub", "impact-hub.html", "Impact Hub", "My Impact Hub: Volunteer Hour Tracking for Groups, Students & Companies",
-     "Track volunteer hours and goals for NHS chapters, clubs, Greek life, companies and students. Verified transcripts, awards, badges and an annual Impact Unwrapped. Join the waitlist."),
+     "Track volunteer hours, acts of good like fostering, skills-based projects and goals for NHS chapters, clubs, Greek life, companies and students. Verified transcripts, awards, badges and an annual Impact Unwrapped. Join the waitlist."),
     ("podcast", "podcast.html", "Podcast", "That's Just Good Podcast with Nick Marino Jr.",
      "Nick Marino Jr. talks with founders, nonprofit leaders and everyday changemakers about doing good in their communities. Listen on Spotify, Apple and YouTube."),
     ("books", "books.html", "Books", "Nico Makes A Difference Children's Books by Nick Marino Jr.",
@@ -208,7 +208,7 @@ def structured_data(slug, url, title, desc):
                       "description": desc, "publisher": {"@id": DOMAIN + "/#org"},
                       "featureList": ["Volunteer hour tracking", "Supervisor verification", "Verified service transcripts",
                                       "Awards and scholarship tracking", "Badges", "Impact Unwrapped annual recap",
-                                      "Group goals and approvals", "Events and QR check-in", "Company volunteer challenges"],
+                                      "Group goals and approvals", "Events and QR check-in", "Company volunteer challenges", "Acts of good and ongoing commitments like fostering", "Skills-based volunteering projects", "Photo memory book"],
                       "offers": [usd("Personal", "0"), usd("Verified Student", "39", description="Per year"),
                                  usd("Starter Group", "0"), usd("Group", "19", description="Per month"),
                                  usd("Group Plus", "49", description="Per month"), usd("Network", "99", description="Per month"),
@@ -266,7 +266,7 @@ def llms_txt():
         "together to do good through three pillars: Events, Technology and Media.", "",
         "- Events: free community pop-up volunteer events, private team building impact events for companies, "
         "Nico Makes A Difference reading visits for schools and kids, and Impact Partners programs for companies.",
-        "- Technology: My Impact Hub, a platform for tracking volunteer hours, goals, awards and badges for "
+        "- Technology: My Impact Hub, a platform for tracking volunteer hours, acts of good like fostering or rescuing a pet, skills-based projects, a photo memory book, goals, awards and badges for "
         "students, groups and companies, with verified transcripts and an annual Impact Unwrapped recap. Free for individuals.",
         "- Media: the That's Just Good Podcast hosted by Nick Marino Jr., and the Nico Makes A Difference children's book series.",
         "",

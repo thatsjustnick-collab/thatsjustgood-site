@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import QRCode from "qrcode";
 import { getStore, isConfigured } from "./store.mjs";
 import { table } from "./hubdata.mjs";
-import { personalBadges, groupBadges, isVerified, HUB_CAUSES } from "./badges.mjs";
+import { personalBadges, groupBadges, isVerified, HUB_CAUSES, HUB_IDEAS, HUB_SKILLS, ENTRY_KINDS, entryAmount, commitmentDays } from "./badges.mjs";
 import { layout, detailRows, sendEmail } from "./notify.mjs";
 import { json, fail, SITE, token, code, esc, isEmail } from "./util.mjs";
 
@@ -16,6 +16,10 @@ const sum = (rows) => num(rows.reduce((s, e) => s + Number(e.hours), 0));
 const today = () => new Date().toISOString().slice(0, 10);
 const clean = (s, max = 200) => String(s ?? "").trim().slice(0, max);
 const CAUSE_CODES = HUB_CAUSES.map((c) => c[0]);
+const causeLabel = (c) => HUB_CAUSES.find((x) => x[0] === c)?.[1] || c;
+/** Up to 3 photos per activity (older entries kept one photo in photo_url). */
+export const photosOf = (e) => (Array.isArray(e.photo_urls) && e.photo_urls.length ? e.photo_urls : e.photo_url ? [e.photo_url] : []);
+const MAX_PHOTOS = 3;
 
 export const GROUP_PLANS = {
   starter: { label: "Starter Group (free)", members: 25, leaders: 1, transcripts: false },
@@ -151,23 +155,44 @@ export async function setMember(group, memberId, f, actingProfileId) {
 
 /* ---------------- Hours ---------------- */
 export async function createEntry(profile, f) {
+  const kind = ENTRY_KINDS[f.kind] ? f.kind : "hours";
   const activity = clean(f.activity, 140);
   if (!activity) throw err("Say what you did.");
-  const hours = num(f.hours);
-  if (!(hours > 0 && hours <= 24)) throw err("Hours must be between 0.25 and 24.");
   const date = String(f.date || "");
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw err("Pick the date.");
-  if (date > today()) throw err("You can't log hours for a future date.");
-  if (!f.honor) throw err("Check the box to confirm your hours are accurate.");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw err(kind === "ongoing" ? "Pick the date it started." : "Pick the date.");
+  if (date > today()) throw err("You can't log something for a future date.");
+  let endDate = null;
+  if (kind === "ongoing" && f.end_date) {
+    endDate = String(f.end_date);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(endDate)) throw err("Check the end date.");
+    if (endDate < date) throw err("The end date can't be before the start date.");
+    if (endDate > today()) throw err("Leave the end date blank if it's still going.");
+  }
+  const hours = f.hours === "" || f.hours == null ? 0 : num(f.hours);
+  if (kind === "hours" && !(hours >= 0.25 && hours <= 24)) throw err("Hours must be between 0.25 and 24.");
+  if (kind === "act" && !(hours >= 0 && hours <= 24)) throw err("Hours must be 24 or less for one day.");
+  if (kind === "ongoing" && !(hours >= 0 && hours <= 2000)) throw err("Check the total hours.");
+  let quantity = null;
+  if (f.quantity !== "" && f.quantity != null) {
+    quantity = Math.round(Number(f.quantity));
+    if (!(quantity >= 1 && quantity <= 100000)) throw err("Check the number in How many.");
+  }
+  if (!f.honor) throw err("Check the box to confirm this is true and accurate.");
   let groupId = f.group_id || null;
   if (groupId) await requireGroup(groupId, profile);
+  let projectId = f.project_id || null, project = null;
+  if (projectId) {
+    project = await (await table("hub_projects")).get(projectId);
+    if (!project || project.profile_id !== profile.id) throw err("Project not found.", 404);
+  }
   const supEmail = clean(f.supervisor_email, 160).toLowerCase();
   if (supEmail && !isEmail(supEmail)) throw err("Check the supervisor's email address.");
   if (supEmail && supEmail === profile.email.toLowerCase()) throw err("Your supervisor has to be someone other than you.");
-  const cause = CAUSE_CODES.includes(f.cause) ? f.cause : null;
+  const cause = CAUSE_CODES.includes(f.cause) ? f.cause : project?.cause || null;
   const E = await table("hub_entries");
   const e = await E.insert({
-    profile_id: profile.id, group_id: groupId, activity, org_name: clean(f.org_name, 140) || null, cause, date, hours,
+    profile_id: profile.id, group_id: groupId, project_id: projectId, kind, activity, org_name: clean(f.org_name, 140) || project?.org_name || null, cause, date, end_date: endDate, hours,
+    quantity, unit: quantity ? clean(f.unit, 40) || null : null, photo_urls: [],
     reflection: clean(f.reflection, 2000) || null, supervisor_name: clean(f.supervisor_name, 120) || null, supervisor_email: supEmail || null,
     verify_token: supEmail ? token() : null, status: supEmail ? "awaiting_supervisor" : "unverified", honor: true, approval: null,
   });
@@ -175,18 +200,54 @@ export async function createEntry(profile, f) {
   return e;
 }
 
+/** Finish an ongoing commitment (the only change allowed after logging). */
+export async function finishEntry(profile, id, endDate) {
+  const E = await table("hub_entries");
+  const e = await E.get(id);
+  if (!e || e.profile_id !== profile.id) throw err("Entry not found.", 404);
+  if (e.kind !== "ongoing") throw err("Only ongoing commitments have an end date.");
+  const d = String(endDate || today());
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || d < e.date || d > today()) throw err("Pick an end date between the start date and today.");
+  return E.update(id, { end_date: d });
+}
+
+export async function addPhoto(profile, id, { content_type, data_base64 } = {}) {
+  const E = await table("hub_entries");
+  const e = await E.get(id);
+  if (!e || e.profile_id !== profile.id) throw err("Entry not found.", 404);
+  const photos = photosOf(e);
+  if (photos.length >= MAX_PHOTOS) throw err(`You can add up to ${MAX_PHOTOS} photos to each activity.`);
+  if (!/^image\/(jpeg|png|webp)$/.test(content_type || "")) throw err("Upload a JPG, PNG or WebP photo.");
+  const bytes = Buffer.from(String(data_base64 || ""), "base64");
+  if (!bytes.length) throw err("That photo didn't come through. Try again.");
+  if (bytes.length > 4.5 * 1024 * 1024) throw err("That photo is too large. Try one under 4 MB.");
+  const url = await (await getStore()).photos.upload(`hub/${profile.id}/${e.id}-${Date.now()}.${content_type.split("/")[1].replace("jpeg", "jpg")}`, bytes, content_type);
+  return E.update(e.id, { photo_urls: [...photos, url], photo_url: null });
+}
+
+export async function removePhoto(profile, id, index) {
+  const E = await table("hub_entries");
+  const e = await E.get(id);
+  if (!e || e.profile_id !== profile.id) throw err("Entry not found.", 404);
+  const photos = photosOf(e);
+  const i = Number(index);
+  if (!(i >= 0 && i < photos.length)) throw err("Photo not found.", 404);
+  return E.update(e.id, { photo_urls: photos.filter((_, n) => n !== i), photo_url: null });
+}
+
+const longDate = (d) => new Date(d + "T12:00:00Z").toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
 function supervisorEmail(e, profile) {
   const url = `${HUB_URL()}/confirm/${e.verify_token}`;
   return sendEmail({
     to: e.supervisor_email, toName: e.supervisor_name || undefined,
-    subject: `Can you confirm ${profile.name}'s volunteer hours?`,
+    subject: `Can you confirm ${profile.name}'s volunteer ${e.kind === "hours" ? "hours" : "activity"}?`,
     html: layout({
-      preheader: `${profile.name} logged ${e.hours} hours. It takes one click to confirm.`,
-      heading: `Please confirm ${esc(profile.name.split(" ")[0])}'s hours`,
-      body: `<p>${esc(profile.name)} logged volunteer hours on My Impact Hub and listed you as the person who can confirm them.</p>
-      ${detailRows([["Activity", esc(e.activity)], ["Organization", esc(e.org_name)], ["Date", esc(new Date(e.date + "T12:00:00Z").toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }))], ["Hours", esc(e.hours)]])}
+      preheader: `${profile.name} logged ${entryAmount(e).toLowerCase()}. It takes one click to confirm.`,
+      heading: `Please confirm ${esc(profile.name.split(" ")[0])}'s ${e.kind === "hours" ? "hours" : "volunteer activity"}`,
+      body: `<p>${esc(profile.name)} logged volunteer ${e.kind === "hours" ? "hours" : "activity"} on My Impact Hub and listed you as the person who can confirm it.</p>
+      ${detailRows([["Activity", esc(e.activity)], ["Organization", esc(e.org_name)], [e.kind === "ongoing" ? "Started" : "Date", esc(longDate(e.date))], ...(e.end_date ? [["Ended", esc(longDate(e.end_date))]] : []), ["Amount", esc(entryAmount(e))]])}
       <p>No account needed. Just tap the button and choose confirm or decline.</p>`,
-      cta: "Review these hours", ctaUrl: url,
+      cta: "Review and confirm", ctaUrl: url,
       footerNote: "If you don't know this person or this activity, you can decline or ignore this email.",
     }),
   });
@@ -212,7 +273,7 @@ export async function supervisorView(tok) {
   const e = await (await table("hub_entries")).one({ verify_token: tok });
   if (!e) throw err("This link isn't valid anymore.", 404);
   const p = await (await table("hub_profiles")).get(e.profile_id);
-  return { entry: { activity: e.activity, org_name: e.org_name, date: e.date, hours: e.hours, reflection: e.reflection, status: e.status }, name: p?.name || "A volunteer" };
+  return { entry: { kind: e.kind || "hours", activity: e.activity, org_name: e.org_name, date: e.date, end_date: e.end_date, hours: e.hours, quantity: e.quantity, unit: e.unit, amount: entryAmount(e), reflection: e.reflection, status: e.status }, name: p?.name || "A volunteer" };
 }
 
 export async function supervisorDecide(tok, decision) {
@@ -223,6 +284,128 @@ export async function supervisorDecide(tok, decision) {
   if (e.status === "verified" || e.status === "declined") return { status: e.status, already: true };
   const upd = await E.update(e.id, decision === "confirm" ? { status: "verified", verified_at: new Date().toISOString() } : { status: "declined" });
   return { status: upd.status };
+}
+
+/** An entry as the app sees it: photos as a list and its amount in words. */
+export const shape = (e) => ({ ...e, kind: e.kind || "hours", photos: photosOf(e), amount: entryAmount(e) });
+
+/* ---------------- Skills-based projects ---------------- */
+const validUrl = (u) => { try { const x = new URL(u); return /^https?:$/.test(x.protocol) ? x.href : null; } catch { return null; } };
+async function ownProject(profile, id) {
+  const p = await (await table("hub_projects")).get(id);
+  if (!p || p.profile_id !== profile.id) throw err("Project not found.", 404);
+  return p;
+}
+function projectFields(f, existing = {}) {
+  const title = clean(f.title ?? existing.title, 140);
+  if (!title) throw err("Give your project a name.");
+  const skill = clean(f.skill ?? existing.skill, 60);
+  if (!HUB_SKILLS.includes(skill)) throw err("Choose the main skill you're using.");
+  const start = String(f.start_date ?? existing.start_date ?? today());
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(start)) throw err("Check the start date.");
+  return {
+    title, skill, start_date: start,
+    org_name: clean(f.org_name ?? existing.org_name, 140) || null,
+    cause: CAUSE_CODES.includes(f.cause ?? existing.cause) ? (f.cause ?? existing.cause) : null,
+    description: clean(f.description ?? existing.description, 2000) || null,
+  };
+}
+export async function createProject(profile, f) {
+  let groupId = f.group_id || null;
+  if (groupId) await requireGroup(groupId, profile);
+  return (await table("hub_projects")).insert({ profile_id: profile.id, group_id: groupId, status: "active", ...projectFields(f) });
+}
+async function withTotals(p) {
+  const entries = (await (await table("hub_entries")).list({ eq: { project_id: p.id }, order: "date", desc: true })).filter((e) => e.status !== "declined");
+  return { ...p, verified_hours: sum(entries.filter(isVerified)), total_hours: sum(entries), sessions: entries.length, entries: entries.map(shape) };
+}
+export async function listProjects(profile) {
+  const all = await (await table("hub_projects")).list({ eq: { profile_id: profile.id }, order: "start_date", desc: true });
+  const out = [];
+  for (const p of all) { const { entries, ...rest } = await withTotals(p); out.push(rest); }
+  return out;
+}
+export async function projectView(profile, id) { return withTotals(await ownProject(profile, id)); }
+export async function updateProject(profile, id, f) {
+  const p = await ownProject(profile, id);
+  const patch = projectFields(f, p);
+  if (f.status === "completed") {
+    const outcome = clean(f.outcome ?? p.outcome, 2000);
+    if (!outcome) throw err("Say what you delivered so it shows on your record.");
+    const link = f.outcome_url ? validUrl(String(f.outcome_url).trim()) : null;
+    if (f.outcome_url && !link) throw err("Check the link. It should start with https://");
+    Object.assign(patch, { status: "completed", outcome, outcome_url: link, completed_on: String(f.completed_on || today()).slice(0, 10) });
+  } else if (f.status === "active") Object.assign(patch, { status: "active", completed_on: null });
+  return (await table("hub_projects")).update(id, patch);
+}
+export async function deleteProject(profile, id) {
+  await ownProject(profile, id);
+  const E = await table("hub_entries");
+  if ((await E.list({ eq: { project_id: id } })).length) throw err("This project has hours logged to it. Delete those first, or keep the project.");
+  await (await table("hub_projects")).remove(id);
+}
+
+/* ---------------- Memory book and Impact Unwrapped ---------------- */
+export async function memories(profile, year) {
+  const entries = (await (await table("hub_entries")).list({ eq: { profile_id: profile.id }, order: "date", desc: true })).filter((e) => e.status !== "declined" && photosOf(e).length);
+  const years = [...new Set(entries.map((e) => e.date.slice(0, 4)))];
+  const y = years.includes(String(year)) ? String(year) : years[0] || String(new Date().getUTCFullYear());
+  const months = {};
+  for (const e of entries.filter((x) => x.date.startsWith(y))) (months[e.date.slice(0, 7)] ||= []).push({ id: e.id, activity: e.activity, org_name: e.org_name, date: e.date, cause: e.cause, amount: entryAmount(e), reflection: e.reflection, photos: photosOf(e) });
+  return { year: y, years, months: Object.entries(months).map(([month, items]) => ({ month, items })) };
+}
+
+const PERSONAS = {
+  hunger: "The Hunger Hero", education: "The Teacher at Heart", environment: "The Earth Keeper", animals: "The Pet Protector",
+  health: "The Healer", seniors: "The Good Neighbor", kids: "The Champion for Kids", housing: "The Home Builder",
+  relief: "The First Responder", arts: "The Creative Spirit", other: "The Everyday Hero",
+};
+export async function unwrapped(profile, year) {
+  const y = Number(year) || new Date().getUTCFullYear();
+  const now = new Date(), thisYear = now.getUTCFullYear();
+  if (y > thisYear || y < 2000) throw err("Pick a year that has already started.");
+  const start = `${y}-01-01`, end = `${y}-12-31`, until = y === thisYear ? today() : end;
+  const all = (await (await table("hub_entries")).list({ eq: { profile_id: profile.id }, order: "date" })).filter((e) => e.status !== "declined");
+  const projects = await (await table("hub_projects")).list({ eq: { profile_id: profile.id } });
+  const dated = all.filter((e) => e.date.startsWith(String(y)));
+  const ongoing = all.filter((e) => e.kind === "ongoing" && e.date <= end && (!e.end_date || e.end_date >= start));
+  const commitmentDaysInYear = ongoing.reduce((n, e) => {
+    const from = e.date > start ? e.date : start, to = e.end_date && e.end_date < until ? e.end_date : until;
+    return n + Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1);
+  }, 0);
+  const causes = {}, months = {};
+  for (const e of dated) {
+    if (e.cause) causes[e.cause] = (causes[e.cause] || 0) + 1;
+    const m = e.date.slice(0, 7); months[m] ||= { activities: 0, hours: 0 }; months[m].activities++; months[m].hours += Number(e.hours);
+  }
+  const causeList = Object.entries(causes).sort((a, b) => b[1] - a[1]);
+  const top = causeList[0]?.[0] || null;
+  const busiest = Object.entries(months).sort((a, b) => b[1].activities - a[1].activities || b[1].hours - a[1].hours)[0];
+  const before = (d) => (e) => e.date < d;
+  const doneBy = (d) => projects.filter((p) => p.status === "completed" && p.completed_on && p.completed_on < d);
+  const had = new Set(personalBadges(all.filter(before(start)), doneBy(start)).badges.filter((b) => b.earned).map((b) => b.code));
+  const newBadges = personalBadges(all.filter(before(`${y + 1}-01-01`)), doneBy(`${y + 1}-01-01`)).badges.filter((b) => b.earned && !had.has(b.code));
+  const photos = [];
+  for (const e of [...dated].reverse()) for (const url of photosOf(e)) if (photos.length < 12) photos.push({ url, activity: e.activity, date: e.date });
+  const completed = projects.filter((p) => p.status === "completed" && String(p.completed_on || "").startsWith(String(y)));
+  return {
+    year: y, name: profile.name.split(" ")[0],
+    preview: y === thisYear && now.getUTCMonth() < 11, opens_on: `${y}-12-01`,
+    hours: sum(dated), verified_hours: sum(dated.filter(isVerified)),
+    activities: dated.length, acts: dated.filter((e) => e.kind === "act").length,
+    commitments: ongoing.length, commitment_days: commitmentDaysInYear,
+    organizations: new Set(dated.map((e) => e.org_name).filter(Boolean)).size,
+    months_active: Object.keys(months).length,
+    busiest_month: busiest ? { month: busiest[0], activities: busiest[1].activities, hours: num(busiest[1].hours) } : null,
+    top_cause: top ? { code: top, label: causeLabel(top), share: Math.round((causeList[0][1] / dated.filter((e) => e.cause).length) * 100) } : null,
+    causes: causeList.map(([c, n]) => ({ label: causeLabel(c), activities: n })),
+    persona: PERSONAS[top] || "The Everyday Hero",
+    first: dated[0] ? { activity: dated[0].activity, date: dated[0].date } : null,
+    projects_completed: completed.map((p) => ({ title: p.title, skill: p.skill, org_name: p.org_name })),
+    skills: [...new Set([...completed, ...projects.filter((p) => dated.some((e) => e.project_id === p.id))].map((p) => p.skill))],
+    badges: newBadges.map(({ code: c, label, name, tier }) => ({ code: c, label, name, tier })),
+    photos,
+  };
 }
 
 /* ---------------- Approvals ---------------- */
@@ -265,7 +448,8 @@ export async function transcriptAccess(profile) {
 export async function home(profile) {
   const E = await table("hub_entries"), M = await table("hub_members"), G = await table("hub_groups");
   const entries = await E.list({ eq: { profile_id: profile.id }, order: "date", desc: true });
-  const b = personalBadges(entries);
+  const projects = await (await table("hub_projects")).list({ eq: { profile_id: profile.id }, order: "start_date", desc: true });
+  const b = personalBadges(entries, projects);
   const groups = [];
   for (const m of await M.list({ eq: { profile_id: profile.id, status: "active" } })) {
     const g = await G.get(m.group_id);
@@ -275,16 +459,19 @@ export async function home(profile) {
     const queue = m.role === "leader" ? (await E.list({ eq: { group_id: g.id, approval: null } })).filter((e) => e.status !== "declined").length : 0;
     groups.push({ id: g.id, name: g.name, kind: g.kind, role: m.role, goal_hours: g.goal_hours, goal_label: g.goal_label, group_hours: sum(groupApproved), my_hours: sum(mine), per_member_hours: g.per_member_hours, to_review: queue });
   }
-  const recentActivities = [...new Map(entries.map((e) => [e.activity.toLowerCase(), { activity: e.activity, org_name: e.org_name, cause: e.cause, supervisor_name: e.supervisor_name, supervisor_email: e.supervisor_email, hours: e.hours, group_id: e.group_id }])).values()].slice(0, 6);
+  const recentActivities = [...new Map(entries.map((e) => [e.activity.toLowerCase(), { kind: e.kind || "hours", activity: e.activity, org_name: e.org_name, cause: e.cause, supervisor_name: e.supervisor_name, supervisor_email: e.supervisor_email, hours: e.hours, unit: e.unit, group_id: e.group_id, project_id: e.project_id }])).values()].slice(0, 6);
   return {
     profile,
-    totals: { verified: sum(entries.filter(isVerified)), pending: sum(entries.filter((e) => !isVerified(e) && e.status !== "declined")), entries: entries.length },
+    totals: { verified: sum(entries.filter(isVerified)), pending: sum(entries.filter((e) => !isVerified(e) && e.status !== "declined")), entries: entries.length, acts: entries.filter((e) => e.kind === "act" || e.kind === "ongoing").filter((e) => e.status !== "declined").length },
     groups,
     badges: { earned: b.badges.filter((x) => x.earned).slice(-6).reverse(), next: b.badges.filter((x) => !x.earned && x.progress > 0).sort((a, z) => z.progress - a.progress).slice(0, 3), count: b.earnedCount },
-    recent: entries.slice(0, 5),
+    recent: entries.slice(0, 5).map(shape),
+    ongoing: entries.filter((e) => e.kind === "ongoing" && !e.end_date && e.status !== "declined").map(shape),
+    projects: projects.filter((p) => p.status === "active").map(({ id, title, skill, org_name, cause }) => ({ id, title, skill, org_name, cause })),
     recentActivities,
     transcripts: await transcriptAccess(profile),
     causes: HUB_CAUSES.map(([c, label]) => ({ code: c, label })),
+    ideas: HUB_IDEAS, skills: HUB_SKILLS, kinds: ENTRY_KINDS,
   };
 }
 
@@ -302,7 +489,9 @@ export async function groupView(group, member, profile) {
     on_track: group.per_member_hours ? (hoursBy[m.profile_id] || 0) >= group.per_member_hours : null,
   })).sort((a, b) => b.hours - a.hours);
   const total = sum(approved);
+  const acts = approved.filter((e) => e.kind === "act" || e.kind === "ongoing").length;
   const out = {
+    total_acts: acts,
     group: { ...group, plan_label: planOf(group).label, join_url: `${HUB_URL()}/join/${group.join_code}`, member_limit: Number.isFinite(planOf(group).members) ? planOf(group).members : null },
     me: { role: member.role, member_id: member.id },
     total_hours: total,
@@ -312,8 +501,8 @@ export async function groupView(group, member, profile) {
   };
   if (member.role === "leader") {
     out.roster = roster;
-    out.queue = all.filter((e) => e.approval == null && e.status !== "declined").map((e) => ({ ...e, member_name: people[e.profile_id]?.name || "Member" }));
-    out.returned = all.filter((e) => e.approval === "returned").slice(0, 20).map((e) => ({ ...e, member_name: people[e.profile_id]?.name || "Member" }));
+    out.queue = all.filter((e) => e.approval == null && e.status !== "declined").map((e) => ({ ...shape(e), member_name: people[e.profile_id]?.name || "Member" }));
+    out.returned = all.filter((e) => e.approval === "returned").slice(0, 20).map((e) => ({ ...shape(e), member_name: people[e.profile_id]?.name || "Member" }));
   }
   return out;
 }
@@ -332,11 +521,12 @@ export async function monthlyReport(group, month) {
   }
   const members = await activeMembers(group.id);
   const newMembers = members.filter((m) => m.created_at.slice(0, 7) === month).length;
-  const label = (c) => HUB_CAUSES.find((x) => x[0] === c)?.[1] || c;
+  const label = causeLabel;
   return {
     group: { name: group.name, goal_hours: group.goal_hours, goal_label: group.goal_label },
     month,
-    hours: sum(inMonth), activities: inMonth.length, volunteers: Object.keys(by).length, new_members: newMembers,
+    hours: sum(inMonth), activities: inMonth.length, acts: inMonth.filter((e) => e.kind === "act" || e.kind === "ongoing").length, volunteers: Object.keys(by).length, new_members: newMembers,
+    photos: inMonth.flatMap((e) => photosOf(e).map((url) => ({ url, activity: e.activity }))).slice(0, 6),
     total_to_date: sum(all),
     top: Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([id, h]) => ({ name: people[id]?.name || "Member", hours: num(h) })),
     causes: Object.entries(causes).sort((a, b) => b[1] - a[1]).map(([c, h]) => ({ cause: label(c), hours: num(h) })),
@@ -348,8 +538,8 @@ export async function groupCsv(group) {
   const E = await table("hub_entries");
   const all = await E.list({ eq: { group_id: group.id }, order: "date" });
   const people = await profilesById(all.map((e) => e.profile_id));
-  const rows = [["Date", "Member", "Email", "Activity", "Organization", "Cause", "Hours", "Supervisor", "Supervisor status", "Group approval"]];
-  for (const e of all) rows.push([e.date, people[e.profile_id]?.name, people[e.profile_id]?.email, e.activity, e.org_name, e.cause, e.hours, e.supervisor_email, e.status, e.approval || "waiting"]);
+  const rows = [["Date", "End date", "Member", "Email", "Type", "Activity", "Organization", "Cause", "Hours", "How many", "Amount", "Photos", "Supervisor", "Supervisor status", "Group approval"]];
+  for (const e of all) rows.push([e.date, e.end_date, people[e.profile_id]?.name, people[e.profile_id]?.email, ENTRY_KINDS[e.kind || "hours"], e.activity, e.org_name, e.cause && causeLabel(e.cause), e.hours, e.quantity ? `${e.quantity} ${e.unit || ""}`.trim() : "", entryAmount(e), photosOf(e).length, e.supervisor_email, e.status, e.approval || "waiting"]);
   return rows.map((r) => r.map((c) => `"${String(c ?? "").replace(/"/g, '""')}"`).join(",")).join("\r\n");
 }
 
@@ -359,12 +549,14 @@ export async function createTranscript(profile) {
   if (!access.ok) throw err("Verified transcripts come with the Verified Student plan or a paid group plan.", 402);
   const E = await table("hub_entries"), G = await table("hub_groups");
   const entries = (await E.list({ eq: { profile_id: profile.id }, order: "date" })).filter(isVerified);
-  if (!entries.length) throw err("You don't have any verified hours yet. Hours count once a supervisor confirms them or a group leader approves them.");
+  if (!entries.length) throw err("You don't have anything confirmed yet. Hours count once a supervisor confirms them or a group leader approves them.");
   const groupNames = {};
   for (const id of [...new Set(entries.map((e) => e.group_id).filter(Boolean))]) groupNames[id] = (await G.get(id))?.name;
   const snapshot = {
     name: profile.name, grad_year: profile.grad_year, issued: today(), total: sum(entries),
-    entries: entries.map((e) => ({ date: e.date, activity: e.activity, org_name: e.org_name, hours: Number(e.hours), verified_by: e.status === "verified" ? (e.supervisor_name || "Supervisor") + " (email confirmed)" : `Approved by ${groupNames[e.group_id] || "group"} leader`, reflection: e.reflection })),
+    acts: entries.filter((e) => e.kind === "act" || e.kind === "ongoing").length,
+    projects: (await (await table("hub_projects")).list({ eq: { profile_id: profile.id, status: "completed" } })).map((p) => ({ title: p.title, skill: p.skill, org_name: p.org_name, completed_on: p.completed_on, outcome: p.outcome, hours: sum(entries.filter((e) => e.project_id === p.id)) })),
+    entries: entries.map((e) => ({ date: e.date, end_date: e.end_date || null, kind: e.kind || "hours", amount: entryAmount(e), activity: e.activity, org_name: e.org_name, hours: Number(e.hours), verified_by: e.status === "verified" ? (e.supervisor_name || "Supervisor") + " (email confirmed)" : `Approved by ${groupNames[e.group_id] || "group"} leader`, reflection: e.reflection })),
   };
   const T = await table("hub_transcripts");
   return T.insert({ profile_id: profile.id, code: `TJG-${code(4)}-${code(4)}`, snapshot });
@@ -440,22 +632,21 @@ export function registerHubRoutes(on, admin) {
   member("GET", "/api/hub/me", async (req, p, { user, profile }) => json({ email: user.email, profile }), { needProfile: false });
   member("POST", "/api/hub/me", async (req, p, { user }) => json({ profile: await saveProfile(user, await body(req)) }), { needProfile: false });
   member("GET", "/api/hub/home", async (req, p, { profile }) => json(await home(profile)));
-  member("GET", "/api/hub/entries", async (req, p, { profile }) => json({ entries: await (await table("hub_entries")).list({ eq: { profile_id: profile.id }, order: "date", desc: true }) }));
-  member("POST", "/api/hub/entries", async (req, p, { profile }) => json({ entry: await createEntry(profile, await body(req)) }, 201));
+  member("GET", "/api/hub/entries", async (req, p, { profile }) => json({ entries: (await (await table("hub_entries")).list({ eq: { profile_id: profile.id }, order: "date", desc: true })).map(shape) }));
+  member("PATCH", "/api/hub/entries/:id", async (req, { id }, { profile }) => json({ entry: shape(await finishEntry(profile, id, (await body(req)).end_date)) }));
+  member("DELETE", "/api/hub/entries/:id/photos/:n", async (req, { id, n }, { profile }) => json({ entry: shape(await removePhoto(profile, id, n)) }));
+  member("GET", "/api/hub/projects", async (req, p, { profile }) => json({ projects: await listProjects(profile) }));
+  member("POST", "/api/hub/projects", async (req, p, { profile }) => json({ project: await createProject(profile, await body(req)) }, 201));
+  member("GET", "/api/hub/projects/:id", async (req, { id }, { profile }) => json({ project: await projectView(profile, id) }));
+  member("PATCH", "/api/hub/projects/:id", async (req, { id }, { profile }) => json({ project: await updateProject(profile, id, await body(req)) }));
+  member("DELETE", "/api/hub/projects/:id", async (req, { id }, { profile }) => { await deleteProject(profile, id); return json({ ok: true }); });
+  member("GET", "/api/hub/memories", async (req, p, { profile }) => json(await memories(profile, new URL(req.url).searchParams.get("year"))));
+  member("GET", "/api/hub/unwrapped/:year", async (req, { year }, { profile }) => json(await unwrapped(profile, year)));
+  member("POST", "/api/hub/entries", async (req, p, { profile }) => json({ entry: shape(await createEntry(profile, await body(req))) }, 201));
   member("DELETE", "/api/hub/entries/:id", async (req, { id }, { profile }) => { await deleteEntry(profile, id); return json({ ok: true }); });
   member("POST", "/api/hub/entries/:id/resend", async (req, { id }, { profile }) => { await resendSupervisor(profile, id); return json({ ok: true }); });
-  member("POST", "/api/hub/entries/:id/photo", async (req, { id }, { profile }) => {
-    const E = await table("hub_entries");
-    const e = await E.get(id);
-    if (!e || e.profile_id !== profile.id) return fail("Entry not found.", 404);
-    const { content_type, data_base64 } = await body(req);
-    if (!/^image\/(jpeg|png|webp)$/.test(content_type || "")) return fail("Upload a JPG, PNG or WebP photo.");
-    const bytes = Buffer.from(String(data_base64 || ""), "base64");
-    if (bytes.length > 4.5 * 1024 * 1024) return fail("That photo is too large. Try one under 4 MB.");
-    const url = await (await getStore()).photos.upload(`hub/${profile.id}/${e.id}-${Date.now()}.${content_type.split("/")[1].replace("jpeg", "jpg")}`, bytes, content_type);
-    return json({ entry: await E.update(e.id, { photo_url: url }) });
-  });
-  member("GET", "/api/hub/badges", async (req, p, { profile }) => json(personalBadges(await (await table("hub_entries")).list({ eq: { profile_id: profile.id } }))));
+  member("POST", "/api/hub/entries/:id/photo", async (req, { id }, { profile }) => json({ entry: shape(await addPhoto(profile, id, await body(req))) }));
+  member("GET", "/api/hub/badges", async (req, p, { profile }) => json(personalBadges(await (await table("hub_entries")).list({ eq: { profile_id: profile.id } }), await (await table("hub_projects")).list({ eq: { profile_id: profile.id } }))));
   member("POST", "/api/hub/groups", async (req, p, { profile }) => json({ group: await createGroup(profile, await body(req)) }, 201));
   member("POST", "/api/hub/join/:code", async (req, { code: c }, { profile }) => {
     const g = await (await table("hub_groups")).one({ join_code: String(c).toUpperCase() });

@@ -180,7 +180,7 @@ create table if not exists hub_entries (
   org_name text,
   cause text,
   date date not null,
-  hours numeric not null check (hours > 0 and hours <= 24),
+  hours numeric not null default 0 check (hours >= 0 and hours <= 2000),
   reflection text,
   photo_url text,
   supervisor_name text,
@@ -209,6 +209,41 @@ create table if not exists hub_transcripts (
   updated_at timestamptz not null default now()
 );
 
+-- Skills-based (pro bono) projects. Hours are logged to a project as entries.
+create table if not exists hub_projects (
+  id uuid primary key default gen_random_uuid(),
+  profile_id uuid not null references hub_profiles (id) on delete cascade,
+  group_id uuid references hub_groups (id) on delete set null,
+  title text not null,
+  org_name text,
+  cause text,
+  skill text not null,
+  description text,
+  start_date date not null default current_date,
+  status text not null default 'active' check (status in ('active', 'completed')),
+  completed_on date,
+  outcome text,
+  outcome_url text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists hub_projects_profile on hub_projects (profile_id, start_date);
+
+-- Activity types (time, a one-time act, an ongoing commitment like fostering), how many, projects and up to 3 photos.
+-- Safe to run again on a database that already has hub_entries.
+alter table hub_entries add column if not exists kind text not null default 'hours';
+alter table hub_entries add column if not exists end_date date;
+alter table hub_entries add column if not exists quantity integer;
+alter table hub_entries add column if not exists unit text;
+alter table hub_entries add column if not exists project_id uuid references hub_projects (id) on delete set null;
+alter table hub_entries add column if not exists photo_urls jsonb not null default '[]'::jsonb;
+alter table hub_entries alter column hours set default 0;
+alter table hub_entries drop constraint if exists hub_entries_hours_check;
+alter table hub_entries add constraint hub_entries_hours_check check (hours >= 0 and hours <= 2000);
+alter table hub_entries drop constraint if exists hub_entries_kind_check;
+alter table hub_entries add constraint hub_entries_kind_check check (kind in ('hours', 'act', 'ongoing'));
+create index if not exists hub_entries_project on hub_entries (project_id);
+
 -- Website leads: Hub waitlist, Impact Partners inquiries and contact messages.
 create table if not exists leads (
   id uuid primary key default gen_random_uuid(),
@@ -228,4 +263,5 @@ alter table hub_groups enable row level security;
 alter table hub_members enable row level security;
 alter table hub_entries enable row level security;
 alter table hub_transcripts enable row level security;
+alter table hub_projects enable row level security;
 alter table leads enable row level security;
