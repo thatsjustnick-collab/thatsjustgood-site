@@ -208,8 +208,8 @@ def structured_data(slug, url, title, desc):
                       "description": desc, "publisher": {"@id": DOMAIN + "/#org"},
                       "featureList": ["Volunteer hour tracking", "Supervisor verification", "Verified service transcripts",
                                       "Awards and scholarship tracking", "Badges", "Impact Unwrapped annual recap",
-                                      "Group goals and approvals", "Events and QR check-in", "Company volunteer challenges", "Acts of good and ongoing commitments like fostering", "Skills-based volunteering projects", "Photo memory book"],
-                      "offers": [usd("Personal", "0"), usd("Verified Student", "39", description="Per year"),
+                                      "Group goals and approvals", "Events and QR check-in", "Company volunteer challenges", "Acts of good and ongoing commitments like fostering", "Skills-based volunteering projects", "Photo memory book", "Good Points rewards, levels and monthly challenges", "Teen accounts with parent view"],
+                      "offers": [usd("Free", "0"), usd("Pro", "5", description="Per month, or $48 a year"),
                                  usd("Starter Group", "0"), usd("Group", "19", description="Per month"),
                                  usd("Group Plus", "49", description="Per month"), usd("Network", "99", description="Per month"),
                                  usd("Company Team", "99", description="Per month, up to 50 employees"),
@@ -266,13 +266,13 @@ def llms_txt():
         "together to do good through three pillars: Events, Technology and Media.", "",
         "- Events: free community pop-up volunteer events, private team building impact events for companies, "
         "Nico Makes A Difference reading visits for schools and kids, and Impact Partners programs for companies.",
-        "- Technology: My Impact Hub, a platform for tracking volunteer hours, acts of good like fostering or rescuing a pet, skills-based projects, a photo memory book, goals, awards and badges for "
+        "- Technology: My Impact Hub, a platform for tracking volunteer hours, acts of good like fostering or rescuing a pet, skills-based projects, a photo memory book, Good Points rewards with levels and monthly challenges, goals, awards and badges for "
         "students, groups and companies, with verified transcripts and an annual Impact Unwrapped recap. Free for individuals.",
         "- Media: the That's Just Good Podcast hosted by Nick Marino Jr., and the Nico Makes A Difference children's book series.",
         "",
         "Key facts:",
         "- Team building Host Only pricing: $1,250 for 90 minutes, $1,500 for 120 minutes, $2,000 for up to 180 minutes.",
-        "- My Impact Hub pricing: Personal free; Verified Student $39 a year; Starter Group free; Group $19 a month; "
+        "- My Impact Hub pricing: Free; Pro $5 a month or $48 a year (free with any paid group or company plan); Starter Group free; Group $19 a month; "
         "Group Plus $49 a month; Network $99 a month; Company plans from $99 a month. Currently taking a waitlist.",
         "- Impact Partners (billed yearly): The Good Council $25,000 a year; Impact Build $7,500 one time; "
         "Impact Partner Core $3,500 a month ($42,000 a year); Impact Partner Growth $6,500 a month ($78,000 a year); Enterprise custom. That's Just Good does not run gift matching or donation programs.",

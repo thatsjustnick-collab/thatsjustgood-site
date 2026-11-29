@@ -8,7 +8,7 @@ import { createCheckout, readWebhook, paymentsLive } from "../lib/payments.mjs";
 import { CHIP_IN_CENTS, money } from "../lib/pricing.mjs";
 import * as svc from "../lib/services.mjs";
 import * as mail from "../lib/emails.mjs";
-import { registerHubRoutes } from "../lib/hub.mjs";
+import { registerHubRoutes, activatePro, endPro } from "../lib/hub.mjs";
 
 const routes = [];
 const on = (method, pattern, handler) => {
@@ -158,7 +158,8 @@ on("POST", "/api/report/:tok/feedback", async (req, { tok }) => {
 on("GET", "/api/certificate/:tok", async (req, { tok }) => json(await svc.certificate(tok)));
 
 /* ---------------- Payments ---------------- */
-async function handlePaid(kind, meta, sessionId, amount) {
+async function handlePaid(kind, meta, sessionId, amount, extra = {}) {
+  if (kind === "hub_pro") return activatePro(meta, extra);
   const store = await getStore();
   if (kind === "deposit" && meta.booking_id) await svc.confirmBooking(meta.booking_id, { depositPaid: true, sessionId });
   if (kind === "chip_in" && meta.rsvp_id) {
@@ -171,7 +172,8 @@ on("POST", "/api/stripe/webhook", async (req) => {
   let evt;
   try { evt = await readWebhook(req); } catch (e) { return fail("Invalid signature", 400); }
   const o = evt.data.object;
-  if (evt.type === "checkout.session.completed" && o.payment_status === "paid") await handlePaid(o.metadata?.kind, o.metadata || {}, o.id, o.amount_total);
+  if (evt.type === "checkout.session.completed" && o.payment_status === "paid") await handlePaid(o.metadata?.kind, o.metadata || {}, o.id, o.amount_total, { customer: o.customer, subscription: o.subscription });
+  if (evt.type === "customer.subscription.deleted" && o.metadata?.kind === "hub_pro") await endPro(o.id);
   if (evt.type === "invoice.paid" && o.metadata?.kind === "balance") {
     const store = await getStore();
     if (o.metadata.booking_id) await store.bookings.update(o.metadata.booking_id, { balance_paid_at: new Date().toISOString() });
@@ -185,7 +187,7 @@ on("GET", "/api/dev/checkout-complete", async (req) => {
   const q = Object.fromEntries(new URL(req.url).searchParams);
   await handlePaid(q.kind, q, q.session, q.amount);
   const next = q.next || "/";
-  return Response.redirect(`${SITE()}${next}${next.includes("?") ? "&" : "?"}paid=1`, 302);
+  return Response.redirect(`${/^https?:/.test(next) ? "" : SITE()}${next}${next.includes("?") ? "&" : "?"}paid=1`, 302);
 });
 
 /* ---------------- Admin ---------------- */

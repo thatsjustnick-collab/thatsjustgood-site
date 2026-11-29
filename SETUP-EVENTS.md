@@ -22,13 +22,14 @@ Keys never go in this repository or in a chat. They go only into Netlify (step 4
 5. Copy the keys from https://supabase.com/dashboard/project/_/settings/api-keys: the **Project URL**,
    the **publishable (anon) key** and the **secret (service_role) key**.
 
-## 2. Stripe (deposits, balance invoices, supply chip-ins)
+## 2. Stripe (deposits, balance invoices, supply chip-ins, My Impact Hub Pro)
 
 1. Secret key: https://dashboard.stripe.com/apikeys (starts with `sk_live_`).
 2. Webhook: https://dashboard.stripe.com/webhooks, **Add endpoint**
    - URL: `https://thatsjustgood.com/api/stripe/webhook`
-   - Events: `checkout.session.completed` and `invoice.paid`
+   - Events: `checkout.session.completed`, `invoice.paid` and `customer.subscription.deleted` (the last one turns Pro off when someone cancels)
    - Copy the **signing secret** (starts with `whsec_`).
+3. Turn on the customer billing page so Pro members can change or cancel on their own: https://dashboard.stripe.com/settings/billing/portal, click **Activate**.
 
 ## 3. Brevo (emails and texts)
 

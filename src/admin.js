@@ -477,7 +477,9 @@ async function hubAdminView() {
       <div class="kpi"><b>${h.stats.groups}</b><span>groups (${h.stats.paid_groups} paid)</span></div>
       <div class="kpi"><b>${h.stats.verified_hours}</b><span>verified hours</span></div>
       <div class="kpi"><b>${h.stats.hours_this_month}</b><span>hours logged this month</span></div>
-      <div class="kpi"><b>${h.stats.verified_students}</b><span>Verified Students</span></div>
+      <div class="kpi"><b>${h.stats.pro_members}</b><span>Pro members</span></div>
+      <div class="kpi"><b>${h.stats.teens}</b><span>teens (under 18)</span></div>
+      <div class="kpi"><b>${h.stats.organizations}</b><span>organizations in the directory</span></div>
     </div>
     <div class="stack"><h2 style="font-size:1.3rem">Groups</h2>
     ${h.groups.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>Group</th><th>Type</th><th class="num">Members</th><th class="num">Approved hours</th><th>Join code</th><th>Plan</th></tr></thead><tbody>
@@ -486,10 +488,14 @@ async function hubAdminView() {
     </tbody></table></div>` : `<div class="card"><p>No groups yet.</p></div>`}</div>
     <div class="stack"><h2 style="font-size:1.3rem">People</h2>
     ${h.people.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>Name</th><th class="num">Verified hours</th><th class="num">Groups</th><th>Joined</th><th>Plan</th></tr></thead><tbody>
-      ${h.people.map((p) => `<tr><td><b>${esc(p.name)}</b><br><span class="muted-s">${esc(p.email)}</span></td><td class="num">${p.hours}</td><td class="num">${p.groups}</td><td>${esc(dateShort(p.created_at))}</td>
-        <td>${can("manage") ? `<select data-pplan="${p.id}" aria-label="Plan for ${esc(p.name)}"><option value="free" ${p.plan === "free" ? "selected" : ""}>Personal (free)</option><option value="verified" ${p.plan === "verified" ? "selected" : ""}>Verified Student</option></select>` : esc(p.plan)}</td></tr>`).join("")}
+      ${h.people.map((p) => `<tr><td><b>${esc(p.name)}</b>${p.teen ? ` <span class="pill">Teen${p.parent_status === "approved" ? ", parent approved" : ""}</span>` : ""}<br><span class="muted-s">${esc(p.email)}</span></td><td class="num">${p.hours}</td><td class="num">${p.groups}</td><td>${esc(dateShort(p.created_at))}</td>
+        <td>${can("manage") ? `<select data-pplan="${p.id}" aria-label="Plan for ${esc(p.name)}"><option value="free" ${p.plan === "free" ? "selected" : ""}>Free</option><option value="pro" ${p.plan === "pro" ? "selected" : ""}>Pro</option></select>` : esc(p.plan)}</td></tr>`).join("")}
     </tbody></table></div>` : `<div class="card"><p>No one has signed up yet.</p></div>`}</div>
-    <p class="muted-s">Plans are set here by hand until online billing is added. Changing a group to a paid plan turns on verified transcripts for its members and raises its member and leader limits.</p>
+    <div class="stack"><h2 style="font-size:1.3rem">Organization directory</h2>
+    ${h.orgs.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>Organization</th><th>Confirms through</th><th class="num">Confirmations</th></tr></thead><tbody>
+      ${h.orgs.map((o) => `<tr><td><b>${esc(o.name)}</b></td><td>${esc(o.contact_name || "")}<br><span class="muted-s">${esc(o.contact_email || "")}</span></td><td class="num">${o.confirmations}</td></tr>`).join("")}
+    </tbody></table></div>` : `<div class="card"><p>Organizations are added the first time someone there confirms an activity.</p></div>`}</div>
+    <p class="muted-s">People can buy Pro themselves ($5 a month or $48 a year). You can also give someone Pro by hand here. Group plans are set by hand: a paid group plan gives every member Pro and raises member and leader limits.</p>
   </div>`;
   document.querySelectorAll("[data-gplan]").forEach((sel) => sel.addEventListener("change", async () => { try { await api(`/api/admin/hub/groups/${sel.dataset.gplan}`, { method: "PATCH", body: { plan: sel.value } }); toast("Plan updated"); } catch (e) { toast(e.message); } }));
   document.querySelectorAll("[data-pplan]").forEach((sel) => sel.addEventListener("change", async () => { try { await api(`/api/admin/hub/people/${sel.dataset.pplan}`, { method: "PATCH", body: { plan: sel.value } }); toast("Plan updated"); } catch (e) { toast(e.message); } }));

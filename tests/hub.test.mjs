@@ -27,7 +27,7 @@ test("sign-in and profile setup", async () => {
   assert.equal((await call("GET", "/api/hub/home")).status, 401);
   assert.equal((await call("GET", "/api/hub/home", null, "maya@example.com")).status, 409);
   assert.equal((await call("POST", "/api/hub/me", { name: "Maya Rivera" }, "maya@example.com")).status, 400, "13+ confirmation required");
-  const r = await call("POST", "/api/hub/me", { name: "Maya Rivera", age_ok: true, grad_year: 2028 }, "maya@example.com");
+  const r = await call("POST", "/api/hub/me", { name: "Maya Rivera", birthdate: "1990-05-01", grad_year: 2028 }, "maya@example.com");
   assert.equal(r.status, 200);
   const h = await call("GET", "/api/hub/home", null, "maya@example.com");
   assert.equal(h.status, 200);
@@ -35,8 +35,8 @@ test("sign-in and profile setup", async () => {
 });
 
 test("group, supervisor confirmation, leader approval, report and transcript", async () => {
-  await call("POST", "/api/hub/me", { name: "Ms. Carter", age_ok: true }, "carter@lincoln.org");
-  await call("POST", "/api/hub/me", { name: "Maya Rivera", age_ok: true }, "maya@example.com");
+  await call("POST", "/api/hub/me", { name: "Ms. Carter", birthdate: "1990-05-01" }, "carter@lincoln.org");
+  await call("POST", "/api/hub/me", { name: "Maya Rivera", birthdate: "1990-05-01" }, "maya@example.com");
   const g = (await call("POST", "/api/hub/groups", { name: "Lincoln High NHS", kind: "chapter", goal_hours: 1500, per_member_hours: 20 }, "carter@lincoln.org")).data.group;
   assert.ok(g.join_code);
   assert.equal((await call("GET", `/api/hub/join/${g.join_code}`)).data.group.name, "Lincoln High NHS");
@@ -53,7 +53,7 @@ test("group, supervisor confirmation, leader approval, report and transcript", a
   assert.equal((await call("POST", `/api/hub/confirm/${e.verify_token}`, { decision: "confirm" })).data.status, "verified");
 
   // A future date is rejected
-  assert.equal((await call("POST", "/api/hub/entries", { activity: "x", date: day(-3), hours: 1, honor: true }, "maya@example.com")).status, 400);
+  assert.equal((await call("POST", "/api/hub/entries", { activity: "x", date: day(-3), hours: 1, honor: true, no_contact: true }, "maya@example.com")).status, 400);
 
   // Leader sees the queue and approves; members can't
   assert.equal((await call("POST", `/api/hub/groups/${g.id}/review`, { ids: [e.id], action: "approve" }, "maya@example.com")).status, 403);
@@ -74,7 +74,7 @@ test("group, supervisor confirmation, leader approval, report and transcript", a
   assert.equal((await call("POST", "/api/hub/transcripts", {}, "maya@example.com")).status, 402);
   const people = (await call("GET", "/api/admin/hub", null, "admin")).data.people;
   const maya = people.find((p) => p.email === "maya@example.com");
-  assert.equal((await call("PATCH", `/api/admin/hub/people/${maya.id}`, { plan: "verified" }, "admin")).status, 200);
+  assert.equal((await call("PATCH", `/api/admin/hub/people/${maya.id}`, { plan: "pro" }, "admin")).status, 200);
   const t = (await call("POST", "/api/hub/transcripts", {}, "maya@example.com")).data;
   assert.match(t.code, /^TJG-/);
   const v = (await call("GET", `/api/hub/verify/${t.code}`)).data;
@@ -83,13 +83,13 @@ test("group, supervisor confirmation, leader approval, report and transcript", a
 });
 
 test("starter groups cap at 25 members and leaders can't exceed plan", async () => {
-  await call("POST", "/api/hub/me", { name: "Lead", age_ok: true }, "lead@x.org");
+  await call("POST", "/api/hub/me", { name: "Lead", birthdate: "1990-05-01" }, "lead@x.org");
   const g = (await call("POST", "/api/hub/groups", { name: "Club" }, "lead@x.org")).data.group;
   for (let i = 0; i < 24; i++) {
-    await call("POST", "/api/hub/me", { name: "M" + i, age_ok: true }, `m${i}@x.org`);
+    await call("POST", "/api/hub/me", { name: "M" + i, birthdate: "1990-05-01" }, `m${i}@x.org`);
     assert.equal((await call("POST", `/api/hub/join/${g.join_code}`, {}, `m${i}@x.org`)).status, 200);
   }
-  await call("POST", "/api/hub/me", { name: "Extra", age_ok: true }, "extra@x.org");
+  await call("POST", "/api/hub/me", { name: "Extra", birthdate: "1990-05-01" }, "extra@x.org");
   assert.equal((await call("POST", `/api/hub/join/${g.join_code}`, {}, "extra@x.org")).status, 400);
   const roster = (await call("GET", `/api/hub/groups/${g.id}`, null, "lead@x.org")).data.roster;
   const someone = roster.find((r) => r.role === "member");
@@ -97,11 +97,11 @@ test("starter groups cap at 25 members and leaders can't exceed plan", async () 
 });
 
 test("work email domains join their group automatically", async () => {
-  await call("POST", "/api/hub/me", { name: "HR Lead", age_ok: true }, "hr@acme.com");
+  await call("POST", "/api/hub/me", { name: "HR Lead", birthdate: "1990-05-01" }, "hr@acme.com");
   const g = (await call("POST", "/api/hub/groups", { name: "Acme Gives", kind: "company" }, "hr@acme.com")).data.group;
   assert.equal((await call("PATCH", `/api/hub/groups/${g.id}`, { email_domain: "gmail.com" }, "hr@acme.com")).status, 400);
   await call("PATCH", `/api/hub/groups/${g.id}`, { email_domain: "acme.com" }, "hr@acme.com");
-  await call("POST", "/api/hub/me", { name: "Sam", age_ok: true }, "sam@acme.com");
+  await call("POST", "/api/hub/me", { name: "Sam", birthdate: "1990-05-01" }, "sam@acme.com");
   const home = (await call("GET", "/api/hub/home", null, "sam@acme.com")).data;
   assert.equal(home.groups[0]?.name, "Acme Gives");
 });
@@ -131,13 +131,13 @@ test("website leads are saved for the dashboard and can be invited", async () =>
 });
 
 test("acts of good, ongoing commitments like fostering, photos, memory book and Unwrapped", async () => {
-  await call("POST", "/api/hub/me", { name: "Ava King", age_ok: true }, "ava@example.com");
+  await call("POST", "/api/hub/me", { name: "Ava King", birthdate: "1990-05-01" }, "ava@example.com");
   const h = (await call("GET", "/api/hub/home", null, "ava@example.com")).data;
   assert.ok(h.ideas.animals.some(([k, a]) => k === "ongoing" && /foster/i.test(a)), "foster idea for animals");
   assert.ok(h.skills.includes("Design"));
 
   // A foster: ongoing, no hours needed, counts pets; end date can't be before the start
-  assert.equal((await call("POST", "/api/hub/entries", { kind: "ongoing", activity: "Fostered a pup", cause: "animals", date: day(40), end_date: day(50), honor: true }, "ava@example.com")).status, 400);
+  assert.equal((await call("POST", "/api/hub/entries", { kind: "ongoing", activity: "Fostered a pup", cause: "animals", date: day(40), end_date: day(50), honor: true, no_contact: true }, "ava@example.com")).status, 400);
   const foster = (await call("POST", "/api/hub/entries", { kind: "ongoing", activity: "Fostered a litter of puppies", cause: "animals", org_name: "Paws Rescue", date: day(45), quantity: 3, unit: "pups", supervisor_email: "lee@paws.org", honor: true }, "ava@example.com")).data.entry;
   assert.equal(foster.kind, "ongoing");
   assert.equal(foster.hours, 0);
@@ -149,9 +149,9 @@ test("acts of good, ongoing commitments like fostering, photos, memory book and 
   assert.equal(done.end_date, day(1));
 
   // A one-time act: a rescue, hours optional; time entries still need hours
-  const rescue = (await call("POST", "/api/hub/entries", { kind: "act", activity: "Rescued a pup from the highway", cause: "animals", date: day(3), honor: true }, "ava@example.com")).data.entry;
+  const rescue = (await call("POST", "/api/hub/entries", { kind: "act", activity: "Rescued a pup from the highway", cause: "animals", date: day(3), honor: true, no_contact: true }, "ava@example.com")).data.entry;
   assert.equal(rescue.amount, "Act of good");
-  assert.equal((await call("POST", "/api/hub/entries", { kind: "hours", activity: "Shelter shift", date: day(3), honor: true }, "ava@example.com")).status, 400);
+  assert.equal((await call("POST", "/api/hub/entries", { kind: "hours", activity: "Shelter shift", date: day(3), honor: true, no_contact: true }, "ava@example.com")).status, 400);
 
   // Up to 3 photos per activity, then removable
   const px = { content_type: "image/jpeg", data_base64: Buffer.from("fakejpeg").toString("base64") };
@@ -186,20 +186,20 @@ test("acts of good, ongoing commitments like fostering, photos, memory book and 
 });
 
 test("skills-based projects", async () => {
-  await call("POST", "/api/hub/me", { name: "Jordan Ellis", age_ok: true }, "jordan@example.com");
-  await call("POST", "/api/hub/me", { name: "Sam Tran", age_ok: true }, "sam@example.com");
+  await call("POST", "/api/hub/me", { name: "Jordan Ellis", birthdate: "1990-05-01" }, "jordan@example.com");
+  await call("POST", "/api/hub/me", { name: "Sam Tran", birthdate: "1990-05-01" }, "sam@example.com");
   assert.equal((await call("POST", "/api/hub/projects", { title: "Logo", skill: "Juggling" }, "jordan@example.com")).status, 400);
   const p = (await call("POST", "/api/hub/projects", { title: "New logo for Paws Rescue", skill: "Design", org_name: "Paws Rescue", cause: "animals" }, "jordan@example.com")).data.project;
   assert.equal(p.status, "active");
   // Someone else can't see it or log to it
   assert.equal((await call("GET", `/api/hub/projects/${p.id}`, null, "sam@example.com")).status, 404);
-  assert.equal((await call("POST", "/api/hub/entries", { activity: "Sketches", date: day(5), hours: 2, project_id: p.id, honor: true }, "sam@example.com")).status, 404);
+  assert.equal((await call("POST", "/api/hub/entries", { activity: "Sketches", date: day(5), hours: 2, project_id: p.id, honor: true, no_contact: true }, "sam@example.com")).status, 404);
   // Log sessions; org and cause come from the project
   const s1 = (await call("POST", "/api/hub/entries", { activity: "Logo sketches", date: day(5), hours: 4, project_id: p.id, supervisor_email: "kim@paws.org", honor: true }, "jordan@example.com")).data.entry;
   assert.equal(s1.cause, "animals");
   assert.equal(s1.org_name, "Paws Rescue");
   await call("POST", `/api/hub/confirm/${s1.verify_token}`, { decision: "confirm" });
-  await call("POST", "/api/hub/entries", { activity: "Final files", date: day(2), hours: 6, project_id: p.id, honor: true }, "jordan@example.com");
+  await call("POST", "/api/hub/entries", { activity: "Final files", date: day(2), hours: 6, project_id: p.id, honor: true, no_contact: true }, "jordan@example.com");
   const v = (await call("GET", `/api/hub/projects/${p.id}`, null, "jordan@example.com")).data.project;
   assert.equal(v.total_hours, 10);
   assert.equal(v.verified_hours, 4);
@@ -214,10 +214,116 @@ test("skills-based projects", async () => {
   assert.ok(b.find((x) => x.code === "project-1").earned);
   // Completed projects land on the transcript
   const prof = (await call("GET", "/api/admin/hub", null, "admin")).data.people.find((x) => x.email === "jordan@example.com");
-  await call("PATCH", `/api/admin/hub/people/${prof.id}`, { plan: "verified" }, "admin");
+  await call("PATCH", `/api/admin/hub/people/${prof.id}`, { plan: "pro" }, "admin");
   const t = (await call("POST", "/api/hub/transcripts", {}, "jordan@example.com")).data;
   const tv = (await call("GET", `/api/hub/verify/${t.code}`)).data;
   assert.equal(tv.projects.length, 1);
   assert.equal(tv.projects[0].skill, "Design");
   assert.equal(tv.projects[0].hours, 4, "only confirmed hours count on the transcript");
+});
+
+const yearsAgo = (n) => { const d = new Date(); d.setUTCFullYear(d.getUTCFullYear() - n); d.setUTCDate(d.getUTCDate() - 2); return d.toISOString().slice(0, 10); };
+
+test("teens: birthday required, under 13 blocked, parent link and approval, first name only to others", async () => {
+  assert.equal((await call("POST", "/api/hub/me", { name: "Kid Kim" }, "kid@example.com")).status, 400);
+  const young = await call("POST", "/api/hub/me", { name: "Kid Kim", birthdate: yearsAgo(12) }, "kid@example.com");
+  assert.equal(young.status, 400);
+  assert.match(young.data.error, /13 and up/);
+  assert.equal((await call("POST", "/api/hub/me", { name: "Tia Lopez", birthdate: yearsAgo(15) }, "tia@example.com")).status, 400, "teens need a parent email");
+  assert.equal((await call("POST", "/api/hub/me", { name: "Tia Lopez", birthdate: yearsAgo(15), parent_email: "tia@example.com" }, "tia@example.com")).status, 400);
+  const tia = (await call("POST", "/api/hub/me", { name: "Tia Lopez", birthdate: yearsAgo(15), parent_email: "mom@example.com" }, "tia@example.com")).data.profile;
+  assert.equal(tia.parent_status, "pending");
+  const mail = getOutbox().find((m) => m.to === "mom@example.com");
+  assert.ok(mail, "parent gets an email");
+  const tok = mail.html.match(/\/parent\/([A-Za-z0-9_-]+)/)[1];
+  // Birthday can't be changed later
+  await call("POST", "/api/hub/me", { name: "Tia Lopez", birthdate: yearsAgo(30), parent_email: "mom@example.com" }, "tia@example.com");
+  assert.equal((await call("GET", "/api/hub/me", null, "tia@example.com")).data.profile.birthdate, yearsAgo(15));
+  // Supervisor sees first name and last initial only
+  const e = (await call("POST", "/api/hub/entries", { activity: "Shelter shift", date: day(2), hours: 2, supervisor_email: "boss@shelter.org", honor: true }, "tia@example.com")).data.entry;
+  const sv = (await call("GET", `/api/hub/confirm/${e.verify_token}`)).data;
+  assert.equal(sv.name, "Tia L.");
+  assert.ok(!getOutbox().find((m) => m.to === "boss@shelter.org").subject.includes("Lopez"));
+  assert.equal((await call("POST", "/api/hub/entries", { activity: "x", date: day(2), hours: 1, supervisor_email: "mom@example.com", honor: true }, "tia@example.com")).status, 400, "a parent can't confirm");
+  // Parent view and approval
+  const pv = (await call("GET", `/api/hub/parent/${tok}`)).data;
+  assert.equal(pv.name, "Tia Lopez");
+  assert.equal(pv.entries.length, 1);
+  assert.equal((await call("POST", `/api/hub/parent/${tok}`, { action: "approve" })).data.status, "approved");
+  assert.equal((await call("GET", "/api/hub/parent/nope")).status, 404);
+  // Teens can't buy Pro themselves: it asks the parent
+  const pro = (await call("POST", "/api/hub/pro/checkout", { interval: "month" }, "tia@example.com")).data;
+  assert.equal(pro.asked_parent, true);
+  const parentCheckout = (await call("POST", `/api/hub/parent/${tok}/pro`, { interval: "year" })).data;
+  assert.match(parentCheckout.url, /checkout-complete/);
+});
+
+test("verification: contact or skip, reminders, self-reported after 14 days, org directory, confirm all, proof levels", async () => {
+  await call("POST", "/api/hub/me", { name: "Owen Park", birthdate: "1988-03-03" }, "owen@example.com");
+  await call("POST", "/api/hub/me", { name: "Rae Diaz", birthdate: "1992-07-07" }, "rae@example.com");
+  const none = await call("POST", "/api/hub/entries", { activity: "Food sort", date: day(3), hours: 2, honor: true }, "owen@example.com");
+  assert.equal(none.status, 400);
+  assert.match(none.data.error, /No one to ask/);
+  const self = (await call("POST", "/api/hub/entries", { activity: "Litter pickup", date: day(3), hours: 1, no_contact: true, honor: true }, "owen@example.com")).data.entry;
+  assert.equal(self.evidence, "self");
+  await call("POST", `/api/hub/entries/${self.id}/photo`, { content_type: "image/jpeg", data_base64: Buffer.from("x").toString("base64") }, "owen@example.com");
+  const withPhoto = (await call("GET", "/api/hub/entries", null, "owen@example.com")).data.entries.find((x) => x.id === self.id);
+  assert.equal(withPhoto.evidence, "proof");
+  assert.match(withPhoto.photos[0], /^\/dev-photos\//, "private photos come back as links");
+  // Two requests to the same contact, then reminders and expiry
+  const a = (await call("POST", "/api/hub/entries", { activity: "Meal prep", org_name: "Hope Kitchen", date: day(20), hours: 3, supervisor_email: "chef@hope.org", supervisor_name: "Chef Lin", honor: true }, "owen@example.com")).data.entry;
+  const b = (await call("POST", "/api/hub/entries", { activity: "Meal prep", org_name: "Hope Kitchen", date: day(18), hours: 2, supervisor_email: "chef@hope.org", honor: true }, "rae@example.com")).data.entry;
+  const { runHubReminders } = await import("../netlify/lib/hub.mjs");
+  const before = getOutbox().filter((m) => m.to === "chef@hope.org").length;
+  const in4 = new Date(Date.now() + 4 * 86400000);
+  assert.equal((await runHubReminders(in4)).reminded, 1, "one email per contact, not per entry");
+  assert.equal(getOutbox().filter((m) => m.to === "chef@hope.org").length, before + 1);
+  assert.match(getOutbox().filter((m) => m.to === "chef@hope.org").at(-1).subject, /^Reminder/);
+  assert.equal((await runHubReminders(in4)).reminded, 0, "no double reminders");
+  assert.equal((await runHubReminders(new Date(Date.now() + 15 * 86400000))).expired, 2);
+  const expired = (await call("GET", "/api/hub/entries", null, "owen@example.com")).data.entries.find((x) => x.id === a.id);
+  assert.equal(expired.status, "unverified");
+  assert.equal(expired.evidence, "self");
+  // A late reply still works, and one tap confirms everything waiting for that contact
+  const view = (await call("GET", `/api/hub/confirm/${a.verify_token}`)).data;
+  assert.equal(view.others.length, 1);
+  assert.equal(view.others[0].name, "Rae Diaz");
+  assert.equal((await call("POST", `/api/hub/confirm/${a.verify_token}`, { decision: "confirm", all: true })).data.count, 2);
+  // The organization is now in the directory; volunteers never see its email
+  const orgs = (await call("GET", "/api/hub/orgs?q=hope", null, "rae@example.com")).data.orgs;
+  assert.equal(orgs.length, 1);
+  assert.equal(orgs[0].has_contact, true);
+  assert.equal(orgs[0].contact_email, undefined);
+  // Picking it sends the request to their contact automatically
+  const c = (await call("POST", "/api/hub/entries", { activity: "Meal prep", org_id: orgs[0].id, date: day(1), hours: 2, honor: true }, "rae@example.com")).data.entry;
+  assert.equal(c.status, "awaiting_supervisor");
+  assert.equal(c.org_name, "Hope Kitchen");
+  assert.ok(getOutbox().some((m) => m.to === "chef@hope.org" && m.html.includes(c.verify_token)));
+  const home = (await call("GET", "/api/hub/home", null, "owen@example.com")).data;
+  assert.equal(home.totals.verified, 3);
+  assert.equal(home.totals.proof, 1);
+});
+
+test("Pro plan and Good Points", async () => {
+  await call("POST", "/api/hub/me", { name: "Lee Grant", birthdate: "1985-01-01" }, "lee@example.com");
+  assert.equal((await call("GET", "/api/hub/resume", null, "lee@example.com")).status, 402);
+  const co = (await call("POST", "/api/hub/pro/checkout", { interval: "month" }, "lee@example.com")).data;
+  assert.match(co.url, /kind=hub_pro/);
+  // Simulated Stripe checkout turns on Pro
+  const { activatePro } = await import("../netlify/lib/hub.mjs");
+  await activatePro({ profile_id: new URL(co.url).searchParams.get("profile_id") });
+  assert.equal((await call("GET", "/api/hub/pro", null, "lee@example.com")).data.access.ok, true);
+  // Points: self-reported earns half, confirmed earns full
+  const s1 = (await call("POST", "/api/hub/entries", { activity: "Park cleanup", org_name: "City Parks", date: day(2), hours: 2, supervisor_email: "park@city.gov", honor: true }, "lee@example.com")).data.entry;
+  let pts = (await call("GET", "/api/hub/points", null, "lee@example.com")).data;
+  assert.equal(pts.breakdown.activity, 10);
+  assert.equal(pts.waiting_to_double, 10);
+  await call("POST", `/api/hub/confirm/${s1.verify_token}`, { decision: "confirm" });
+  pts = (await call("GET", "/api/hub/points", null, "lee@example.com")).data;
+  assert.equal(pts.breakdown.activity, 20);
+  assert.ok(pts.breakdown.badges >= 50, "badge bonus");
+  assert.equal(pts.level.name, "Spark");
+  assert.ok(pts.challenge.title);
+  const r = (await call("GET", "/api/hub/resume", null, "lee@example.com")).data;
+  assert.equal(r.organizations[0].org_name, "City Parks");
 });

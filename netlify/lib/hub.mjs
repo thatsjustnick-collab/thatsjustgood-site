@@ -6,6 +6,8 @@ import { getStore, isConfigured } from "./store.mjs";
 import { table } from "./hubdata.mjs";
 import { personalBadges, groupBadges, isVerified, HUB_CAUSES, HUB_IDEAS, HUB_SKILLS, ENTRY_KINDS, entryAmount, commitmentDays } from "./badges.mjs";
 import { layout, detailRows, sendEmail } from "./notify.mjs";
+import { pointsFor, monthPoints, POINT_RULES, LEVELS, SELF_REPORTED_SHARE, challengeFor } from "./points.mjs";
+import { createCheckoutSubscription, billingPortal, paymentsLive } from "./payments.mjs";
 import { json, fail, SITE, token, code, esc, isEmail } from "./util.mjs";
 
 /* ---------------- Basics ---------------- */
@@ -20,6 +22,33 @@ const causeLabel = (c) => HUB_CAUSES.find((x) => x[0] === c)?.[1] || c;
 /** Up to 3 photos per activity (older entries kept one photo in photo_url). */
 export const photosOf = (e) => (Array.isArray(e.photo_urls) && e.photo_urls.length ? e.photo_urls : e.photo_url ? [e.photo_url] : []);
 const MAX_PHOTOS = 3;
+
+/* ---------------- Teens ---------------- */
+/** Age in whole years from a YYYY-MM-DD birthdate. */
+export function ageOf(birthdate, on = today()) {
+  if (!birthdate) return null;
+  const [y, m, d] = birthdate.split("-").map(Number), [ty, tm, td] = on.split("-").map(Number);
+  return ty - y - (tm < m || (tm === m && td < d) ? 1 : 0);
+}
+/** Anyone under 18, or anyone who hasn't given a birthdate yet, gets the teen protections. */
+export const isMinor = (p) => !p?.birthdate || ageOf(p.birthdate) < 18;
+/** Teens show as first name and last initial to anyone outside their own account. */
+export function publicName(p) {
+  if (!p) return "A volunteer";
+  if (!isMinor(p)) return p.name;
+  const [first, ...rest] = p.name.trim().split(/\s+/);
+  return rest.length ? `${first} ${rest.at(-1)[0].toUpperCase()}.` : first;
+}
+/** Swap private photo paths for short-lived links anywhere in a response. */
+export async function signAll(data) {
+  const found = new Set();
+  const walk = (v) => { if (typeof v === "string") { if (v.startsWith("private:")) found.add(v.slice(8)); } else if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === "object") Object.values(v).forEach(walk); };
+  walk(data);
+  if (!found.size) return data;
+  const urls = await (await getStore()).photos.signed([...found]);
+  const swap = (v) => (typeof v === "string" ? (v.startsWith("private:") ? urls[v.slice(8)] || "" : v) : Array.isArray(v) ? v.map(swap) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, swap(x)])) : v);
+  return swap(data);
+}
 
 export const GROUP_PLANS = {
   starter: { label: "Starter Group (free)", members: 25, leaders: 1, transcripts: false },
@@ -64,17 +93,80 @@ export async function saveProfile(user, f) {
   const name = clean(f.name, 120);
   if (!name) throw err("Add your name.");
   const existing = await P.get(user.id);
-  if (!existing && !f.age_ok) throw err("You need to be 13 or older to make an account. Younger students can join through their school.");
   const grad = f.grad_year ? Number(f.grad_year) : null;
   if (grad && (grad < 1950 || grad > 2045)) throw err("Check your graduation year.");
-  if (existing) return P.update(user.id, { name, grad_year: grad });
-  const profile = await P.insert({ id: user.id, email: user.email, name, grad_year: grad, age_ok: true, plan: "free" });
-  // Work and school emails join their organization's group automatically
-  const domain = user.email.split("@")[1];
-  for (const g of await (await table("hub_groups")).list({ eq: { email_domain: domain } })) {
-    try { await joinGroup(profile, g); } catch { /* group full: they can still join with a code later */ }
+  const patch = { name, grad_year: grad };
+  // Birthdate is set once (so a teen can't change it later) and decides the teen protections.
+  const birthdate = existing?.birthdate || String(f.birthdate || "");
+  if (!existing?.birthdate) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(birthdate)) throw err("Add your birthday.");
+    const age = ageOf(birthdate);
+    if (age == null || age > 110 || birthdate > today()) throw err("Check your birthday.");
+    if (age < 13) throw err("My Impact Hub is for ages 13 and up for now. A parent account for younger volunteers is coming soon.");
+    patch.birthdate = birthdate; patch.age_ok = true;
   }
+  const minor = ageOf(birthdate) < 18;
+  if (minor) {
+    const parentEmail = clean(f.parent_email ?? existing?.parent_email, 160).toLowerCase();
+    if (!isEmail(parentEmail)) throw err("Add a parent or guardian's email. We'll send them a link to see your record.");
+    if (parentEmail === user.email.toLowerCase()) throw err("Use your parent or guardian's email, not your own.");
+    if (parentEmail !== existing?.parent_email) Object.assign(patch, { parent_email: parentEmail, parent_token: token(), parent_status: "pending" });
+  }
+  let profile;
+  if (existing) profile = await P.update(user.id, patch);
+  else {
+    profile = await P.insert({ id: user.id, email: user.email, plan: "free", ...patch });
+    // Work and school emails join their organization's group automatically
+    const domain = user.email.split("@")[1];
+    for (const g of await (await table("hub_groups")).list({ eq: { email_domain: domain } })) {
+      try { await joinGroup(profile, g); } catch { /* group full: they can still join with a code later */ }
+    }
+  }
+  if (patch.parent_token) await parentEmail(profile);
   return profile;
+}
+
+/* ---------------- Parents ---------------- */
+function parentEmail(profile) {
+  const first = profile.name.split(" ")[0];
+  return sendEmail({
+    to: profile.parent_email, subject: `${first} joined My Impact Hub`,
+    html: layout({
+      preheader: `See ${first}'s volunteer record and approve their account.`,
+      heading: `${esc(first)} is tracking their volunteering`,
+      body: `<p>${esc(profile.name)} made a My Impact Hub account and listed you as their parent or guardian. My Impact Hub by That's Just Good is a free place to log volunteer hours and get them confirmed for school, scholarships and college applications.</p>
+      <p>Your link lets you see everything ${esc(first)} logs, any time. No account needed. Please take a look and approve their account.</p>
+      <p>Teen accounts are private by default: no public profile, first name and last initial only on group leaderboards, and photos visible only to ${esc(first)}, you and their group leaders. We never sell data or show ads.</p>`,
+      cta: "See their record", ctaUrl: `${HUB_URL()}/parent/${profile.parent_token}`,
+      footerNote: "If you don't know this person, you can ignore this email.",
+    }),
+  });
+}
+export async function resendParent(profile) {
+  if (!profile.parent_email) throw err("There's no parent email on your account.");
+  await parentEmail(profile);
+}
+async function byParentToken(tok) {
+  const p = await (await table("hub_profiles")).one({ parent_token: String(tok || "") });
+  if (!p) throw err("This link isn't valid anymore. Ask your teen to send a new one from their account.", 404);
+  return p;
+}
+export async function parentView(tok) {
+  const p = await byParentToken(tok);
+  const entries = (await (await table("hub_entries")).list({ eq: { profile_id: p.id }, order: "date", desc: true })).filter((e) => e.status !== "declined");
+  const projects = await (await table("hub_projects")).list({ eq: { profile_id: p.id } });
+  const groups = [];
+  for (const m of await (await table("hub_members")).list({ eq: { profile_id: p.id, status: "active" } })) { const g = await (await table("hub_groups")).get(m.group_id); if (g) groups.push(g.name); }
+  return {
+    name: p.name, status: p.parent_status, pro: (await proAccess(p)).ok, can_upgrade: !(await proAccess(p)).ok,
+    totals: totalsFor(entries), points: pointsFor(entries, projects).total, groups,
+    entries: entries.slice(0, 50).map(shape),
+  };
+}
+export async function parentDecide(tok, action) {
+  const p = await byParentToken(tok);
+  if (!["approve", "revoke"].includes(action)) throw err("Choose approve or remove approval.");
+  return (await table("hub_profiles")).update(p.id, { parent_status: action === "approve" ? "approved" : "revoked", parent_decided_at: new Date().toISOString() });
 }
 
 /* ---------------- Groups ---------------- */
@@ -185,15 +277,20 @@ export async function createEntry(profile, f) {
     project = await (await table("hub_projects")).get(projectId);
     if (!project || project.profile_id !== profile.id) throw err("Project not found.", 404);
   }
-  const supEmail = clean(f.supervisor_email, 160).toLowerCase();
-  if (supEmail && !isEmail(supEmail)) throw err("Check the supervisor's email address.");
-  if (supEmail && supEmail === profile.email.toLowerCase()) throw err("Your supervisor has to be someone other than you.");
+  let org = null;
+  if (f.org_id) org = await (await table("hub_orgs")).get(f.org_id);
+  let supEmail = clean(f.supervisor_email, 160).toLowerCase();
+  let supName = clean(f.supervisor_name, 120) || null;
+  if (!supEmail && org?.contact_email && !f.no_contact) { supEmail = org.contact_email; supName = org.contact_name || `${org.name} volunteer contact`; }
+  if (supEmail && !isEmail(supEmail)) throw err("Check the email address for the person who can confirm it.");
+  if (supEmail && (supEmail === profile.email.toLowerCase() || supEmail === profile.parent_email)) throw err("The person who confirms it has to be someone at the organization, not you or your parent.");
+  if (!supEmail && !f.no_contact) throw err("Add who can confirm it, or check \"No one to ask right now.\"");
   const cause = CAUSE_CODES.includes(f.cause) ? f.cause : project?.cause || null;
   const E = await table("hub_entries");
   const e = await E.insert({
-    profile_id: profile.id, group_id: groupId, project_id: projectId, kind, activity, org_name: clean(f.org_name, 140) || project?.org_name || null, cause, date, end_date: endDate, hours,
+    profile_id: profile.id, group_id: groupId, project_id: projectId, org_id: org?.id || null, kind, activity, org_name: org?.name || clean(f.org_name, 140) || project?.org_name || null, cause, date, end_date: endDate, hours,
     quantity, unit: quantity ? clean(f.unit, 40) || null : null, photo_urls: [],
-    reflection: clean(f.reflection, 2000) || null, supervisor_name: clean(f.supervisor_name, 120) || null, supervisor_email: supEmail || null,
+    reflection: clean(f.reflection, 2000) || null, supervisor_name: supName, supervisor_email: supEmail || null, reminders_sent: 0,
     verify_token: supEmail ? token() : null, status: supEmail ? "awaiting_supervisor" : "unverified", honor: true, approval: null,
   });
   if (supEmail) await supervisorEmail(e, profile);
@@ -221,7 +318,7 @@ export async function addPhoto(profile, id, { content_type, data_base64 } = {}) 
   const bytes = Buffer.from(String(data_base64 || ""), "base64");
   if (!bytes.length) throw err("That photo didn't come through. Try again.");
   if (bytes.length > 4.5 * 1024 * 1024) throw err("That photo is too large. Try one under 4 MB.");
-  const url = await (await getStore()).photos.upload(`hub/${profile.id}/${e.id}-${Date.now()}.${content_type.split("/")[1].replace("jpeg", "jpg")}`, bytes, content_type);
+  const url = await (await getStore()).photos.uploadPrivate(`${profile.id}/${e.id}-${Date.now()}.${content_type.split("/")[1].replace("jpeg", "jpg")}`, bytes, content_type);
   return E.update(e.id, { photo_urls: [...photos, url], photo_url: null });
 }
 
@@ -232,19 +329,22 @@ export async function removePhoto(profile, id, index) {
   const photos = photosOf(e);
   const i = Number(index);
   if (!(i >= 0 && i < photos.length)) throw err("Photo not found.", 404);
+  if (photos[i].startsWith("private:")) await (await getStore()).photos.removePrivate([photos[i].slice(8)]);
   return E.update(e.id, { photo_urls: photos.filter((_, n) => n !== i), photo_url: null });
 }
 
 const longDate = (d) => new Date(d + "T12:00:00Z").toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
-function supervisorEmail(e, profile) {
+function supervisorEmail(e, profile, { reminder = 0, waiting = 1 } = {}) {
   const url = `${HUB_URL()}/confirm/${e.verify_token}`;
+  const who = publicName(profile);
+  const more = waiting > 1 ? `<p>You have ${waiting} volunteer activities waiting. The link shows all of them, and you can confirm them together.</p>` : "";
   return sendEmail({
     to: e.supervisor_email, toName: e.supervisor_name || undefined,
-    subject: `Can you confirm ${profile.name}'s volunteer ${e.kind === "hours" ? "hours" : "activity"}?`,
+    subject: `${reminder ? "Reminder: " : ""}Can you confirm ${who}'s volunteer ${e.kind === "hours" ? "hours" : "activity"}?`,
     html: layout({
-      preheader: `${profile.name} logged ${entryAmount(e).toLowerCase()}. It takes one click to confirm.`,
-      heading: `Please confirm ${esc(profile.name.split(" ")[0])}'s ${e.kind === "hours" ? "hours" : "volunteer activity"}`,
-      body: `<p>${esc(profile.name)} logged volunteer ${e.kind === "hours" ? "hours" : "activity"} on My Impact Hub and listed you as the person who can confirm it.</p>
+      preheader: `${who} logged ${entryAmount(e).toLowerCase()}. It takes one click to confirm.`,
+      heading: `${reminder ? "A quick reminder: please" : "Please"} confirm ${esc(who.split(" ")[0])}'s ${e.kind === "hours" ? "hours" : "volunteer activity"}`,
+      body: `<p>${esc(who)} logged volunteer ${e.kind === "hours" ? "hours" : "activity"} on My Impact Hub and listed you as the person who can confirm it.</p>${more}
       ${detailRows([["Activity", esc(e.activity)], ["Organization", esc(e.org_name)], [e.kind === "ongoing" ? "Started" : "Date", esc(longDate(e.date))], ...(e.end_date ? [["Ended", esc(longDate(e.end_date))]] : []), ["Amount", esc(entryAmount(e))]])}
       <p>No account needed. Just tap the button and choose confirm or decline.</p>`,
       cta: "Review and confirm", ctaUrl: url,
@@ -256,7 +356,8 @@ function supervisorEmail(e, profile) {
 export async function resendSupervisor(profile, id) {
   const e = await (await table("hub_entries")).get(id);
   if (!e || e.profile_id !== profile.id) throw err("Entry not found.", 404);
-  if (e.status !== "awaiting_supervisor") throw err("These hours aren't waiting on a supervisor.");
+  if (e.status !== "awaiting_supervisor" && !(e.status === "unverified" && e.verify_token)) throw err("This isn't waiting on anyone to confirm it.");
+  if (e.status === "unverified") await (await table("hub_entries")).update(e.id, { status: "awaiting_supervisor", expired_at: null, reminders_sent: 0, requested_at: new Date().toISOString() });
   await supervisorEmail(e, profile);
   return e;
 }
@@ -269,25 +370,99 @@ export async function deleteEntry(profile, id) {
   await E.remove(id);
 }
 
+const confirmable = (e) => e.verify_token && (e.status === "awaiting_supervisor" || e.status === "unverified");
+const forSupervisor = (e, p) => ({ id: e.id, name: publicName(p), kind: e.kind || "hours", activity: e.activity, org_name: e.org_name, date: e.date, end_date: e.end_date, hours: e.hours, quantity: e.quantity, unit: e.unit, amount: entryAmount(e), reflection: e.reflection, status: e.status });
+async function othersFor(e) {
+  const E = await table("hub_entries");
+  const rows = (await E.list({ eq: { supervisor_email: e.supervisor_email }, order: "date", desc: true })).filter((x) => x.id !== e.id && confirmable(x));
+  const people = await profilesById(rows.map((x) => x.profile_id));
+  return rows.slice(0, 100).map((x) => forSupervisor(x, people[x.profile_id]));
+}
 export async function supervisorView(tok) {
   const e = await (await table("hub_entries")).one({ verify_token: tok });
   if (!e) throw err("This link isn't valid anymore.", 404);
   const p = await (await table("hub_profiles")).get(e.profile_id);
-  return { entry: { kind: e.kind || "hours", activity: e.activity, org_name: e.org_name, date: e.date, end_date: e.end_date, hours: e.hours, quantity: e.quantity, unit: e.unit, amount: entryAmount(e), reflection: e.reflection, status: e.status }, name: p?.name || "A volunteer" };
+  return { entry: forSupervisor(e, p), name: publicName(p), others: e.supervisor_email ? await othersFor(e) : [] };
 }
 
-export async function supervisorDecide(tok, decision) {
+/** Save the organization to the directory once someone there confirms an activity. */
+async function rememberOrg(e) {
+  if (!e.org_name) return null;
+  const O = await table("hub_orgs");
+  const key = e.org_name.trim().toLowerCase().replace(/\s+/g, " ");
+  let org = e.org_id ? await O.get(e.org_id) : await O.one({ name_key: key });
+  if (!org) org = await O.insert({ name: e.org_name.trim(), name_key: key, contact_name: e.supervisor_name, contact_email: e.supervisor_email, verified_at: new Date().toISOString(), confirmations: 1 });
+  else org = await O.update(org.id, { confirmations: (org.confirmations || 0) + 1, ...(org.contact_email ? {} : { contact_email: e.supervisor_email, contact_name: e.supervisor_name, verified_at: new Date().toISOString() }) });
+  return org;
+}
+
+export async function supervisorDecide(tok, decision, { all = false } = {}) {
   const E = await table("hub_entries");
   const e = await E.one({ verify_token: tok });
   if (!e) throw err("This link isn't valid anymore.", 404);
   if (!["confirm", "decline"].includes(decision)) throw err("Choose confirm or decline.");
-  if (e.status === "verified" || e.status === "declined") return { status: e.status, already: true };
-  const upd = await E.update(e.id, decision === "confirm" ? { status: "verified", verified_at: new Date().toISOString() } : { status: "declined" });
-  return { status: upd.status };
+  const targets = [e, ...(all && e.supervisor_email ? (await E.list({ eq: { supervisor_email: e.supervisor_email } })).filter((x) => x.id !== e.id && confirmable(x)) : [])];
+  let changed = 0;
+  for (const x of targets) {
+    if (x.status === "verified" || x.status === "declined") continue;
+    const patch = decision === "confirm" ? { status: "verified", verified_at: new Date().toISOString(), expired_at: null } : { status: "declined" };
+    if (decision === "confirm") { const org = await rememberOrg(x); if (org) patch.org_id = org.id; }
+    await E.update(x.id, patch);
+    changed++;
+  }
+  if (!changed) return { status: e.status, already: true, count: 0 };
+  return { status: decision === "confirm" ? "verified" : "declined", count: changed };
+}
+
+/** Daily: remind contacts on day 3 and day 7, then mark it self-reported after 14 days with no reply. */
+export async function runHubReminders(now = new Date()) {
+  const E = await table("hub_entries"), P = await table("hub_profiles");
+  const waiting = await E.list({ eq: { status: "awaiting_supervisor" } });
+  const days = (e) => (now - new Date(e.requested_at || e.created_at)) / 86400000;
+  let expired = 0, reminded = 0;
+  const due = {};
+  for (const e of waiting) {
+    const d = days(e), sent = e.reminders_sent || 0;
+    if (d >= 14) { await E.update(e.id, { status: "unverified", expired_at: now.toISOString() }); expired++; continue; }
+    if ((d >= 3 && sent === 0) || (d >= 7 && sent === 1)) (due[e.supervisor_email] ||= []).push(e);
+  }
+  for (const list of Object.values(due)) {
+    const newest = list.sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0];
+    const waitingCount = waiting.filter((x) => x.supervisor_email === newest.supervisor_email).length;
+    await supervisorEmail(newest, await P.get(newest.profile_id), { reminder: 1, waiting: waitingCount });
+    for (const e of list) await E.update(e.id, { reminders_sent: (e.reminders_sent || 0) + 1 });
+    reminded++;
+  }
+  return { reminded, expired };
+}
+
+/** Organizations in the directory, for the log form. Contact emails are never shown to volunteers. */
+export async function searchOrgs(q) {
+  const term = clean(q, 80).toLowerCase();
+  if (term.length < 2) return [];
+  const all = await (await table("hub_orgs")).list({ order: "confirmations", desc: true, limit: 2000 });
+  return all.filter((o) => o.name_key.includes(term)).sort((a, b) => (b.name_key.startsWith(term) - a.name_key.startsWith(term)) || (b.confirmations || 0) - (a.confirmations || 0)).slice(0, 8)
+    .map((o) => ({ id: o.id, name: o.name, has_contact: Boolean(o.contact_email), confirmations: o.confirmations || 0 }));
+}
+
+/** Confirmed, backed by a photo, waiting on a reply, or self-reported. */
+export function evidenceOf(e) {
+  if (isVerified(e)) return "confirmed";
+  if (e.status === "awaiting_supervisor") return "waiting";
+  return photosOf(e).length ? "proof" : "self";
+}
+export function totalsFor(entries) {
+  const live = entries.filter((e) => e.status !== "declined");
+  const by = (k) => sum(live.filter((e) => evidenceOf(e) === k));
+  return {
+    verified: by("confirmed"), proof: by("proof"), pending: by("waiting"), self: by("self"),
+    all: sum(live), entries: entries.length,
+    acts: live.filter((e) => e.kind === "act" || e.kind === "ongoing").length,
+  };
 }
 
 /** An entry as the app sees it: photos as a list and its amount in words. */
-export const shape = (e) => ({ ...e, kind: e.kind || "hours", photos: photosOf(e), amount: entryAmount(e) });
+export const shape = (e) => ({ ...e, kind: e.kind || "hours", photos: photosOf(e), amount: entryAmount(e), evidence: evidenceOf(e) });
 
 /* ---------------- Skills-based projects ---------------- */
 const validUrl = (u) => { try { const x = new URL(u); return /^https?:$/.test(x.protocol) ? x.href : null; } catch { return null; } };
@@ -435,14 +610,75 @@ async function profilesById(ids) {
   return out;
 }
 
-export async function transcriptAccess(profile) {
-  if (profile.plan === "verified" && (!profile.plan_until || profile.plan_until >= today())) return { ok: true, via: "Verified Student" };
+export const PRO = { monthly: 500, yearly: 4800 };
+/** Pro comes from your own plan, or free with any paid group or company plan. */
+export async function proAccess(profile) {
+  if (["pro", "verified"].includes(profile.plan) && (!profile.plan_until || profile.plan_until >= today())) return { ok: true, via: "Pro", own: true };
   const M = await table("hub_members"), G = await table("hub_groups");
   for (const m of await M.list({ eq: { profile_id: profile.id, status: "active" } })) {
     const g = await G.get(m.group_id);
-    if (g && planOf(g).transcripts) return { ok: true, via: g.name };
+    if (g && planOf(g).transcripts) return { ok: true, via: g.name, own: false };
   }
   return { ok: false };
+}
+export const transcriptAccess = proAccess;
+
+/** Start Pro checkout. Teens can't buy it themselves; we email their parent a link instead. */
+export async function proCheckout(profile, interval, { byParent = false } = {}) {
+  if (!["month", "year"].includes(interval)) throw err("Choose monthly or yearly.");
+  if ((await proAccess(profile)).ok) throw err("You already have Pro.");
+  if (isMinor(profile) && !byParent) {
+    if (!profile.parent_email) throw err("Add a parent's email first.");
+    const first = profile.name.split(" ")[0];
+    await sendEmail({
+      to: profile.parent_email, subject: `${first} asked for My Impact Hub Pro`,
+      html: layout({
+        preheader: "Verified transcripts and college-ready records for $5 a month.",
+        heading: `${esc(first)} would like My Impact Hub Pro`,
+        body: `<p>Pro gives ${esc(first)} verified transcripts with a check code, awards tracking and a service resume for college and scholarship applications. It's $5 a month or $48 a year, and you can cancel any time.</p>`,
+        cta: "See their record and upgrade", ctaUrl: `${HUB_URL()}/parent/${profile.parent_token}`,
+      }),
+    });
+    return { asked_parent: true };
+  }
+  return createCheckoutSubscription({
+    email: byParent ? profile.parent_email : profile.email,
+    amountCents: interval === "year" ? PRO.yearly : PRO.monthly, interval,
+    name: `My Impact Hub Pro for ${profile.name}`,
+    metadata: { kind: "hub_pro", profile_id: profile.id, interval },
+    successPath: `${HUB_URL()}${byParent ? `/parent/${profile.parent_token}` : "/pro"}`, cancelPath: `${HUB_URL()}${byParent ? `/parent/${profile.parent_token}` : "/pro"}`,
+  });
+}
+export async function activatePro(meta, { customer, subscription } = {}) {
+  if (!meta?.profile_id) return;
+  const P = await table("hub_profiles");
+  if (await P.get(meta.profile_id)) await P.update(meta.profile_id, { plan: "pro", plan_until: null, stripe_customer_id: customer || null, stripe_subscription_id: subscription || null });
+}
+export async function endPro(subscriptionId) {
+  const P = await table("hub_profiles");
+  const p = await P.one({ stripe_subscription_id: subscriptionId });
+  if (p) await P.update(p.id, { plan: "free", stripe_subscription_id: null });
+}
+
+/** A service resume for applications: activity grouped by organization, confirmed only. */
+export async function serviceResume(profile) {
+  if (!(await proAccess(profile)).ok) throw err("The service resume comes with Pro.", 402);
+  const entries = (await (await table("hub_entries")).list({ eq: { profile_id: profile.id }, order: "date" })).filter(isVerified);
+  const projects = (await (await table("hub_projects")).list({ eq: { profile_id: profile.id, status: "completed" } }));
+  const orgs = {};
+  for (const e of entries) {
+    const k = e.org_name || "Independent service";
+    const o = (orgs[k] ||= { org_name: k, first: e.date, last: e.end_date || e.date, hours: 0, activities: [], causes: new Set() });
+    o.hours = num(o.hours + Number(e.hours)); o.last = (e.end_date || e.date) > o.last ? e.end_date || e.date : o.last;
+    if (!o.activities.includes(e.activity)) o.activities.push(e.activity);
+    if (e.cause) o.causes.add(causeLabel(e.cause));
+  }
+  return {
+    name: profile.name, grad_year: profile.grad_year, total: sum(entries), acts: entries.filter((e) => e.kind !== "hours" && e.kind).length,
+    organizations: Object.values(orgs).map((o) => ({ ...o, causes: [...o.causes], activities: o.activities.slice(0, 6) })).sort((a, b) => b.hours - a.hours),
+    projects: projects.map((p) => ({ title: p.title, skill: p.skill, org_name: p.org_name, outcome: p.outcome, completed_on: p.completed_on })),
+    badges: personalBadges(entries, projects).badges.filter((b) => b.earned).map((b) => b.name),
+  };
 }
 
 export async function home(profile) {
@@ -459,20 +695,33 @@ export async function home(profile) {
     const queue = m.role === "leader" ? (await E.list({ eq: { group_id: g.id, approval: null } })).filter((e) => e.status !== "declined").length : 0;
     groups.push({ id: g.id, name: g.name, kind: g.kind, role: m.role, goal_hours: g.goal_hours, goal_label: g.goal_label, group_hours: sum(groupApproved), my_hours: sum(mine), per_member_hours: g.per_member_hours, to_review: queue });
   }
-  const recentActivities = [...new Map(entries.map((e) => [e.activity.toLowerCase(), { kind: e.kind || "hours", activity: e.activity, org_name: e.org_name, cause: e.cause, supervisor_name: e.supervisor_name, supervisor_email: e.supervisor_email, hours: e.hours, unit: e.unit, group_id: e.group_id, project_id: e.project_id }])).values()].slice(0, 6);
+  const recentActivities = [...new Map(entries.map((e) => [e.activity.toLowerCase(), { kind: e.kind || "hours", activity: e.activity, org_name: e.org_name, org_id: e.org_id, cause: e.cause, supervisor_name: e.supervisor_name, supervisor_email: e.supervisor_email, hours: e.hours, unit: e.unit, group_id: e.group_id, project_id: e.project_id }])).values()].slice(0, 6);
   return {
     profile,
-    totals: { verified: sum(entries.filter(isVerified)), pending: sum(entries.filter((e) => !isVerified(e) && e.status !== "declined")), entries: entries.length, acts: entries.filter((e) => e.kind === "act" || e.kind === "ongoing").filter((e) => e.status !== "declined").length },
+    totals: totalsFor(entries),
+    points: pointsFor(entries, projects),
+    teen: isMinor(profile) ? { parent_email: profile.parent_email, parent_status: profile.parent_status || "pending", needs_birthdate: !profile.birthdate } : null,
+    pro: await proAccess(profile),
     groups,
     badges: { earned: b.badges.filter((x) => x.earned).slice(-6).reverse(), next: b.badges.filter((x) => !x.earned && x.progress > 0).sort((a, z) => z.progress - a.progress).slice(0, 3), count: b.earnedCount },
     recent: entries.slice(0, 5).map(shape),
     ongoing: entries.filter((e) => e.kind === "ongoing" && !e.end_date && e.status !== "declined").map(shape),
     projects: projects.filter((p) => p.status === "active").map(({ id, title, skill, org_name, cause }) => ({ id, title, skill, org_name, cause })),
     recentActivities,
-    transcripts: await transcriptAccess(profile),
+    transcripts: await proAccess(profile),
     causes: HUB_CAUSES.map(([c, label]) => ({ code: c, label })),
     ideas: HUB_IDEAS, skills: HUB_SKILLS, kinds: ENTRY_KINDS,
   };
+}
+
+/** This month's points from activity logged for the group. Teens appear only after a parent approves. */
+async function groupLeaderboard(group, members, people, all) {
+  const month = today().slice(0, 7);
+  return members.map((m) => {
+    const p = people[m.profile_id];
+    const shown = p && (!isMinor(p) || p.parent_status === "approved");
+    return { name: shown ? publicName(p) : "A teammate", points: monthPoints(all.filter((e) => e.profile_id === m.profile_id), month), me: false, id: m.profile_id };
+  }).filter((r) => r.points > 0).sort((a, b) => b.points - a.points).slice(0, 10);
 }
 
 export async function groupView(group, member, profile) {
@@ -496,9 +745,11 @@ export async function groupView(group, member, profile) {
     me: { role: member.role, member_id: member.id },
     total_hours: total,
     members: roster.length,
-    leaderboard: roster.slice(0, 10).map(({ name, hours }) => ({ name, hours })),
+    leaderboard: await groupLeaderboard(group, members, people, all),
     badges: groupBadges(total, roster.length, roster.filter((r) => r.hours > 0).length),
+    challenge: challengeFor(today().slice(0, 7)),
   };
+  out.leaderboard = out.leaderboard.map(({ id, ...r }) => ({ ...r, me: id === profile.id }));
   if (member.role === "leader") {
     out.roster = roster;
     out.queue = all.filter((e) => e.approval == null && e.status !== "declined").map((e) => ({ ...shape(e), member_name: people[e.profile_id]?.name || "Member" }));
@@ -546,7 +797,7 @@ export async function groupCsv(group) {
 /* ---------------- Transcripts ---------------- */
 export async function createTranscript(profile) {
   const access = await transcriptAccess(profile);
-  if (!access.ok) throw err("Verified transcripts come with the Verified Student plan or a paid group plan.", 402);
+  if (!access.ok) throw err("Verified transcripts come with Pro, or free when your group or company is on a paid plan.", 402);
   const E = await table("hub_entries"), G = await table("hub_groups");
   const entries = (await E.list({ eq: { profile_id: profile.id }, order: "date" })).filter(isVerified);
   if (!entries.length) throw err("You don't have anything confirmed yet. Hours count once a supervisor confirms them or a group leader approves them.");
@@ -600,9 +851,10 @@ export async function adminHub() {
   const members = await M.list({ eq: { status: "active" } });
   const month = new Date().toISOString().slice(0, 7);
   return {
-    stats: { people: profiles.length, groups: groups.length, verified_hours: sum(entries.filter(isVerified)), hours_this_month: sum(entries.filter((e) => e.date.startsWith(month))), paid_groups: groups.filter((g) => g.plan !== "starter").length, verified_students: profiles.filter((p) => p.plan === "verified").length },
+    stats: { people: profiles.length, groups: groups.length, verified_hours: sum(entries.filter(isVerified)), hours_this_month: sum(entries.filter((e) => e.date.startsWith(month))), paid_groups: groups.filter((g) => g.plan !== "starter").length, pro_members: profiles.filter((p) => ["pro", "verified"].includes(p.plan)).length, teens: profiles.filter(isMinor).length, organizations: (await (await table("hub_orgs")).list({})).length },
     groups: groups.map((g) => ({ ...g, members: members.filter((m) => m.group_id === g.id).length, hours: sum(entries.filter((e) => e.group_id === g.id && e.approval === "approved")), plan_label: planOf(g).label })),
-    people: profiles.slice(0, 200).map((p) => ({ ...p, hours: sum(entries.filter((e) => e.profile_id === p.id && isVerified(e))), groups: members.filter((m) => m.profile_id === p.id).length })),
+    people: profiles.slice(0, 200).map(({ parent_token, ...p }) => ({ ...p, plan: p.plan === "verified" ? "pro" : p.plan, teen: isMinor(p), hours: sum(entries.filter((e) => e.profile_id === p.id && isVerified(e))), groups: members.filter((m) => m.profile_id === p.id).length })),
+    orgs: (await (await table("hub_orgs")).list({ order: "confirmations", desc: true, limit: 200 })).map(({ id, name, contact_name, contact_email, confirmations, verified_at }) => ({ id, name, contact_name, contact_email, confirmations, verified_at })),
     plans: Object.fromEntries(Object.entries(GROUP_PLANS).map(([k, v]) => [k, v.label])),
   };
 }
@@ -611,6 +863,7 @@ export async function adminHub() {
 export function registerHubRoutes(on, admin) {
   const body = async (req) => { try { return await req.json(); } catch { return {}; } };
   const member = (method, pattern, handler, opts) => on(method, pattern, async (req, params) => handler(req, params, await requireMember(req, opts)));
+  const sjson = async (data, status) => json(await signAll(data), status);
 
   // Public
   on("GET", "/api/hub/join/:code", async (req, { code: c }) => {
@@ -624,28 +877,45 @@ export function registerHubRoutes(on, admin) {
     return new Response(png, { headers: { "content-type": "image/png", "cache-control": "public, max-age=86400" } });
   });
   on("GET", "/api/hub/confirm/:tok", async (req, { tok }) => json(await supervisorView(tok)));
-  on("POST", "/api/hub/confirm/:tok", async (req, { tok }) => json(await supervisorDecide(tok, (await body(req)).decision)));
+  on("POST", "/api/hub/confirm/:tok", async (req, { tok }) => { const f = await body(req); return json(await supervisorDecide(tok, f.decision, { all: Boolean(f.all) })); });
+  on("GET", "/api/hub/parent/:tok", async (req, { tok }) => sjson(await parentView(tok)));
+  on("POST", "/api/hub/parent/:tok", async (req, { tok }) => { const f = await body(req); await parentDecide(tok, f.action); return sjson(await parentView(tok)); });
+  on("POST", "/api/hub/parent/:tok/pro", async (req, { tok }) => json(await proCheckout(await byParentToken(tok), (await body(req)).interval, { byParent: true })));
   on("GET", "/api/hub/verify/:code", async (req, { code: c }) => json(await verifyTranscript(c)));
   on("POST", "/api/leads", async (req) => json(await saveLead(await body(req)), 201));
 
   // Members
   member("GET", "/api/hub/me", async (req, p, { user, profile }) => json({ email: user.email, profile }), { needProfile: false });
   member("POST", "/api/hub/me", async (req, p, { user }) => json({ profile: await saveProfile(user, await body(req)) }), { needProfile: false });
-  member("GET", "/api/hub/home", async (req, p, { profile }) => json(await home(profile)));
-  member("GET", "/api/hub/entries", async (req, p, { profile }) => json({ entries: (await (await table("hub_entries")).list({ eq: { profile_id: profile.id }, order: "date", desc: true })).map(shape) }));
-  member("PATCH", "/api/hub/entries/:id", async (req, { id }, { profile }) => json({ entry: shape(await finishEntry(profile, id, (await body(req)).end_date)) }));
-  member("DELETE", "/api/hub/entries/:id/photos/:n", async (req, { id, n }, { profile }) => json({ entry: shape(await removePhoto(profile, id, n)) }));
+  member("GET", "/api/hub/home", async (req, p, { profile }) => sjson(await home(profile)));
+  member("GET", "/api/hub/entries", async (req, p, { profile }) => sjson({ entries: (await (await table("hub_entries")).list({ eq: { profile_id: profile.id }, order: "date", desc: true })).map(shape) }));
+  member("PATCH", "/api/hub/entries/:id", async (req, { id }, { profile }) => sjson({ entry: shape(await finishEntry(profile, id, (await body(req)).end_date)) }));
+  member("DELETE", "/api/hub/entries/:id/photos/:n", async (req, { id, n }, { profile }) => sjson({ entry: shape(await removePhoto(profile, id, n)) }));
   member("GET", "/api/hub/projects", async (req, p, { profile }) => json({ projects: await listProjects(profile) }));
   member("POST", "/api/hub/projects", async (req, p, { profile }) => json({ project: await createProject(profile, await body(req)) }, 201));
-  member("GET", "/api/hub/projects/:id", async (req, { id }, { profile }) => json({ project: await projectView(profile, id) }));
+  member("GET", "/api/hub/projects/:id", async (req, { id }, { profile }) => sjson({ project: await projectView(profile, id) }));
   member("PATCH", "/api/hub/projects/:id", async (req, { id }, { profile }) => json({ project: await updateProject(profile, id, await body(req)) }));
   member("DELETE", "/api/hub/projects/:id", async (req, { id }, { profile }) => { await deleteProject(profile, id); return json({ ok: true }); });
-  member("GET", "/api/hub/memories", async (req, p, { profile }) => json(await memories(profile, new URL(req.url).searchParams.get("year"))));
-  member("GET", "/api/hub/unwrapped/:year", async (req, { year }, { profile }) => json(await unwrapped(profile, year)));
-  member("POST", "/api/hub/entries", async (req, p, { profile }) => json({ entry: shape(await createEntry(profile, await body(req))) }, 201));
+  member("GET", "/api/hub/memories", async (req, p, { profile }) => sjson(await memories(profile, new URL(req.url).searchParams.get("year"))));
+  member("GET", "/api/hub/unwrapped/:year", async (req, { year }, { profile }) => sjson(await unwrapped(profile, year)));
+  member("POST", "/api/hub/entries", async (req, p, { profile }) => sjson({ entry: shape(await createEntry(profile, await body(req))) }, 201));
   member("DELETE", "/api/hub/entries/:id", async (req, { id }, { profile }) => { await deleteEntry(profile, id); return json({ ok: true }); });
   member("POST", "/api/hub/entries/:id/resend", async (req, { id }, { profile }) => { await resendSupervisor(profile, id); return json({ ok: true }); });
-  member("POST", "/api/hub/entries/:id/photo", async (req, { id }, { profile }) => json({ entry: shape(await addPhoto(profile, id, await body(req))) }));
+  member("POST", "/api/hub/entries/:id/photo", async (req, { id }, { profile }) => sjson({ entry: shape(await addPhoto(profile, id, await body(req))) }));
+  member("POST", "/api/hub/me/parent-resend", async (req, p, { profile }) => { await resendParent(profile); return json({ ok: true }); });
+  member("GET", "/api/hub/orgs", async (req) => json({ orgs: await searchOrgs(new URL(req.url).searchParams.get("q")) }));
+  member("GET", "/api/hub/points", async (req, p, { profile }) => {
+    const entries = await (await table("hub_entries")).list({ eq: { profile_id: profile.id } });
+    const projects = await (await table("hub_projects")).list({ eq: { profile_id: profile.id } });
+    return json({ ...pointsFor(entries, projects), rules: POINT_RULES, levels: LEVELS, self_share: SELF_REPORTED_SHARE });
+  });
+  member("GET", "/api/hub/pro", async (req, p, { profile }) => json({ access: await proAccess(profile), teen: isMinor(profile), live: paymentsLive(), prices: PRO, has_billing: Boolean(profile.stripe_customer_id) }));
+  member("POST", "/api/hub/pro/checkout", async (req, p, { profile }) => json(await proCheckout(profile, (await body(req)).interval)));
+  member("POST", "/api/hub/pro/portal", async (req, p, { profile }) => {
+    if (!profile.stripe_customer_id) return fail("There's no billing account yet.");
+    return json(await billingPortal(profile.stripe_customer_id, `${HUB_URL()}/pro`));
+  });
+  member("GET", "/api/hub/resume", async (req, p, { profile }) => json(await serviceResume(profile)));
   member("GET", "/api/hub/badges", async (req, p, { profile }) => json(personalBadges(await (await table("hub_entries")).list({ eq: { profile_id: profile.id } }), await (await table("hub_projects")).list({ eq: { profile_id: profile.id } }))));
   member("POST", "/api/hub/groups", async (req, p, { profile }) => json({ group: await createGroup(profile, await body(req)) }, 201));
   member("POST", "/api/hub/join/:code", async (req, { code: c }, { profile }) => {
@@ -654,7 +924,7 @@ export function registerHubRoutes(on, admin) {
     await joinGroup(profile, g);
     return json({ group_id: g.id });
   });
-  member("GET", "/api/hub/groups/:id", async (req, { id }, { profile }) => { const { group, member: m } = await requireGroup(id, profile); return json(await groupView(group, m, profile)); });
+  member("GET", "/api/hub/groups/:id", async (req, { id }, { profile }) => { const { group, member: m } = await requireGroup(id, profile); return sjson(await groupView(group, m, profile)); });
   member("PATCH", "/api/hub/groups/:id", async (req, { id }, { profile }) => { const { group } = await requireGroup(id, profile, { leader: true }); return json({ group: await updateGroup(group, await body(req)) }); });
   member("POST", "/api/hub/groups/:id/review", async (req, { id }, { profile }) => {
     const { group } = await requireGroup(id, profile, { leader: true });
@@ -673,7 +943,7 @@ export function registerHubRoutes(on, admin) {
   });
   member("GET", "/api/hub/groups/:id/report", async (req, { id }, { profile }) => {
     const { group } = await requireGroup(id, profile, { leader: true });
-    return json(await monthlyReport(group, new URL(req.url).searchParams.get("month")));
+    return sjson(await monthlyReport(group, new URL(req.url).searchParams.get("month")));
   });
   member("GET", "/api/hub/groups/:id/export", async (req, { id }, { profile }) => {
     const { group } = await requireGroup(id, profile, { leader: true });
@@ -691,7 +961,7 @@ export function registerHubRoutes(on, admin) {
   });
   admin("PATCH", "/api/admin/hub/people/:id", "manage", async (req, { id }) => {
     const f = await body(req);
-    if (!["free", "verified"].includes(f.plan)) return fail("Choose a plan.");
+    if (!["free", "pro"].includes(f.plan)) return fail("Choose a plan.");
     return json({ profile: await (await table("hub_profiles")).update(id, { plan: f.plan, plan_until: f.plan_until || null }) });
   });
   admin("GET", "/api/admin/leads", "view", async () => json({ leads: await (await table("leads")).list({ desc: true }) }));

@@ -135,7 +135,7 @@ create table if not exists hub_profiles (
   email text not null,
   name text not null,
   grad_year int,
-  plan text not null default 'free' check (plan in ('free', 'verified')),   -- verified = Verified Student ($39/yr)
+  plan text not null default 'free' check (plan in ('free', 'pro', 'verified')),   -- pro = My Impact Hub Pro ($5 a month); verified is the old name
   plan_until date,
   age_ok boolean not null default false,                                      -- confirmed 13 or older
   created_at timestamptz not null default now(),
@@ -244,6 +244,44 @@ alter table hub_entries drop constraint if exists hub_entries_kind_check;
 alter table hub_entries add constraint hub_entries_kind_check check (kind in ('hours', 'act', 'ongoing'));
 create index if not exists hub_entries_project on hub_entries (project_id);
 
+-- Organization directory: saved the first time someone there confirms an activity,
+-- so the next volunteer can pick it and the request goes to the right person automatically.
+create table if not exists hub_orgs (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  name_key text not null unique,
+  contact_name text,
+  contact_email text,
+  verified_at timestamptz,
+  confirmations int not null default 0,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- Teens (birthday, parent link), Pro plan and billing.
+alter table hub_profiles add column if not exists birthdate date;
+alter table hub_profiles add column if not exists parent_email text;
+alter table hub_profiles add column if not exists parent_token text unique;
+alter table hub_profiles add column if not exists parent_status text check (parent_status in ('pending', 'approved', 'revoked'));
+alter table hub_profiles add column if not exists parent_decided_at timestamptz;
+alter table hub_profiles add column if not exists stripe_customer_id text;
+alter table hub_profiles add column if not exists stripe_subscription_id text;
+alter table hub_profiles drop constraint if exists hub_profiles_plan_check;
+alter table hub_profiles add constraint hub_profiles_plan_check check (plan in ('free', 'pro', 'verified'));
+update hub_profiles set plan = 'pro' where plan = 'verified';
+
+-- Confirmation requests: reminders, and "self-reported" after 14 days with no reply.
+alter table hub_entries add column if not exists org_id uuid references hub_orgs (id) on delete set null;
+alter table hub_entries add column if not exists reminders_sent int not null default 0;
+alter table hub_entries add column if not exists requested_at timestamptz;
+alter table hub_entries add column if not exists expired_at timestamptz;
+create index if not exists hub_entries_supervisor on hub_entries (lower(supervisor_email)) where supervisor_email is not null;
+
+-- Hub photos are private (many are of teens). The app shows them through links that expire.
+insert into storage.buckets (id, name, public)
+values ('hub-photos', 'hub-photos', false)
+on conflict (id) do update set public = false;
+
 -- Website leads: Hub waitlist, Impact Partners inquiries and contact messages.
 create table if not exists leads (
   id uuid primary key default gen_random_uuid(),
@@ -264,4 +302,5 @@ alter table hub_members enable row level security;
 alter table hub_entries enable row level security;
 alter table hub_transcripts enable row level security;
 alter table hub_projects enable row level security;
+alter table hub_orgs enable row level security;
 alter table leads enable row level security;

@@ -12,9 +12,11 @@ const toast = (m) => { const t = document.createElement("div"); t.className = "t
 const busy = (b, on, label) => { if (!b) return; b.disabled = on; if (on) { b.dataset.l = b.textContent; b.textContent = label || "Working…"; } else if (b.dataset.l) b.textContent = b.dataset.l; };
 const pct = (a, b) => (b ? Math.max(0, Math.min(100, Math.round((a / b) * 100))) : 0);
 const STATUS = {
-  verified: `<span class="pill ok">Confirmed</span>`, awaiting_supervisor: `<span class="pill warn">Waiting on supervisor</span>`,
-  unverified: `<span class="pill">Not confirmed</span>`, declined: `<span class="pill hot">Declined</span>`,
+  verified: `<span class="pill ok">Confirmed</span>`, awaiting_supervisor: `<span class="pill warn">Waiting on reply</span>`,
+  unverified: `<span class="pill">Self-reported</span>`, declined: `<span class="pill hot">Declined</span>`,
 };
+const statusPill = (e) => (STATUS[e.status] || "") + (e.evidence === "proof" ? `<span class="pill sky">Photo proof</span>` : "");
+const ageFrom = (d) => { if (!d) return null; const [y, m, dd] = d.split("-").map(Number), n = new Date(); return n.getFullYear() - y - (n.getMonth() + 1 < m || (n.getMonth() + 1 === m && n.getDate() < dd) ? 1 : 0); };
 const approvalPill = (e) => (e.approval === "approved" ? `<span class="pill ok">Approved</span>` : e.approval === "returned" ? `<span class="pill hot">Sent back</span>` : e.group_id ? `<span class="pill">Waiting on leader</span>` : "");
 const KINDS = { club: "Club", chapter: "Chapter", school: "School", company: "Company", nonprofit: "Nonprofit", faith: "Faith group", team: "Team", other: "Other" };
 const badgeEl = (b, size = "") => `<span class="badge ${{ spark: "", shine: "shine", glow: "glow", legend: "legend", cause: "cause", streak: "streak", day: "day" }[b.tier] ?? ""}" aria-hidden="true" ${size}>${esc(b.label)}</span>`;
@@ -97,25 +99,31 @@ function signinView(next) {
   });
 }
 
-function setupView(email) {
+function setupView(email, existing) {
   chrome(false);
+  const legacy = Boolean(existing);
   app.innerHTML = `<div class="signin card">
-    <h1>Welcome to My Impact Hub</h1>
-    <p class="muted">Set up your free profile. It takes 20 seconds.</p>
-    <form id="pf" class="stack" style="gap:14px">
-      <div class="field"><label for="pf-name">Your name</label><input id="pf-name" required autocomplete="name"></div>
-      <div class="field"><label for="pf-grad">Graduation year <span class="muted">(students, optional)</span></label><input id="pf-grad" inputmode="numeric" placeholder="2028"></div>
-      <label class="check"><input type="checkbox" id="pf-age" required><span>I'm 13 or older. Younger students can join through their school.</span></label>
-      <div><button class="btn" type="submit">Create my profile</button></div>
+    <h1>${legacy ? "One more thing" : "Welcome to My Impact Hub"}</h1>
+    <p class="muted">${legacy ? "Add your birthday so we can keep your account set up the right way for your age." : "Set up your free profile. It takes 20 seconds."}</p>
+    <form id="pf" class="stack" style="gap:14px" novalidate>
+      <div class="field"><label for="pf-name">Your name</label><input id="pf-name" required autocomplete="name" value="${esc(existing?.name || "")}"></div>
+      <div class="field"><label for="pf-bd">Birthday</label><input id="pf-bd" type="date" required max="${today()}" autocomplete="bday"></div>
+      <div class="field" id="pf-parent" hidden><label for="pf-pe">Parent or guardian's email</label><input id="pf-pe" type="email" inputmode="email" autocomplete="off"><span class="muted" style="font-size:.9rem">Because you're under 18, we'll send them a link to see your record. Your account stays private: no public profile, first name and last initial only on leaderboards.</span></div>
+      <p id="pf-young" class="alert" hidden>My Impact Hub is for ages 13 and up for now. A parent account for younger volunteers is coming soon.</p>
+      <div class="field"><label for="pf-grad">Graduation year <span class="muted">(students, optional)</span></label><input id="pf-grad" inputmode="numeric" placeholder="2028" value="${esc(existing?.grad_year || "")}"></div>
+      <div><button class="btn" type="submit">${legacy ? "Save" : "Create my profile"}</button></div>
       <div id="pf-msg" aria-live="polite"></div>
     </form>
     <p class="muted" style="font-size:.9rem">Signed in as ${esc(email)}. We never sell your data or show ads.</p>
   </div>`;
+  const syncAge = () => { const a = ageFrom($("#pf-bd").value); $("#pf-parent").hidden = !(a != null && a >= 13 && a < 18); $("#pf-young").hidden = !(a != null && a < 13); };
+  $("#pf-bd").addEventListener("change", syncAge); $("#pf-bd").addEventListener("input", syncAge);
   $("#pf").addEventListener("submit", async (e) => {
     e.preventDefault();
     const b = e.target.querySelector("button"); busy(b, true, "Saving…");
     try {
-      await api("/api/hub/me", { method: "POST", body: { name: $("#pf-name").value, grad_year: $("#pf-grad").value || null, age_ok: $("#pf-age").checked } });
+      const r = await api("/api/hub/me", { method: "POST", body: { name: $("#pf-name").value, birthdate: $("#pf-bd").value, parent_email: $("#pf-pe").value || null, grad_year: $("#pf-grad").value || null } });
+      me = r.profile; homeCache = null;
       const pending = sessionStorage.getItem("tjg-hub-join"); sessionStorage.removeItem("tjg-hub-join");
       if (pending) return go(`/join/${pending}`);
       go("/");
@@ -132,12 +140,14 @@ async function render() {
     // Public screens: no sign-in needed
     if (parts[0] === "confirm") return await confirmView(parts[1]);
     if (parts[0] === "verify") return await verifyView(parts[1]);
+    if (parts[0] === "parent") return await parentView(parts[1]);
     if (!token) { if (parts[0] === "join") sessionStorage.setItem("tjg-hub-join", parts[1]); return signinView(location.pathname); }
     if (!me) {
       const r = await api("/api/hub/me");
       if (!r.profile) { if (parts[0] === "join") sessionStorage.setItem("tjg-hub-join", parts[1]); return setupView(r.email); }
       me = r.profile;
     }
+    if (!me.birthdate) return setupView(me.email, me);
     chrome(true);
     app.innerHTML = `<p class="app-loading">Loading…</p>`;
     const [a, b, c] = parts;
@@ -149,7 +159,10 @@ async function render() {
     if (a === "projects") { mark("hours"); return await projectView(b, c); }
     if (a === "memories") { mark("hours"); return await memoriesView(); }
     if (a === "unwrapped") { mark("hours"); return await unwrappedView(b); }
-    if (a === "badges") { mark("badges"); return await badgesView(); }
+    if (a === "badges") { mark("points"); return await badgesView(); }
+    if (a === "points") { mark("points"); return await pointsView(); }
+    if (a === "pro") { mark("transcripts"); return await proView(); }
+    if (a === "resume") { mark("transcripts"); return await resumeView(); }
     if (a === "groups" && !b) { mark("groups"); return await groupsView(); }
     if (a === "groups" && b) { mark("groups"); return await groupView(b, c || "overview"); }
     if (a === "join") { mark("groups"); return await joinView(b); }
@@ -174,17 +187,25 @@ const uploadPhotos = async (entryId, files) => {
 };
 
 /* ---------------- Home ---------------- */
+const num1 = (n) => Math.round(n * 100) / 100;
 async function homeView() {
   const h = homeCache = await api("/api/hub/home");
   const first = esc(h.profile.name.split(" ")[0]);
   const year = new Date().getFullYear();
   app.innerHTML = `<div class="stack-lg">
     <div class="row between"><h1>Hi ${first}</h1><a class="btn" href="${href("/log")}">Log impact</a></div>
+    ${h.teen && h.teen.parent_status !== "approved" ? `<div class="alert" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between"><span>${h.teen.parent_status === "revoked" ? "Your parent removed their approval. Your account stays private." : `We sent your parent (${esc(h.teen.parent_email)}) a link to approve your account. Until then, your name stays off group leaderboards.`}</span><button class="btn ghost small" type="button" id="re-parent">Send it again</button></div>` : ""}
+    <a class="card points-card" href="${href("/points")}">
+      <div class="row between"><span class="pill sun">${esc(h.points.level.name)}</span><span class="meta">${h.points.level.next ? `${esc(h.points.level.to_next)} points to ${esc(h.points.level.next)}` : "Top level"}</span></div>
+      <div class="row between" style="align-items:flex-end"><b class="points-big">${esc(h.points.total.toLocaleString())}</b><span>Good Points</span></div>
+      <div class="bar"><i style="width:${pct(h.points.level.progress, 1)}%"></i></div>
+      ${h.points.waiting_to_double ? `<span class="meta">Get your activity confirmed to earn ${esc(h.points.waiting_to_double)} more points.</span>` : ""}
+    </a>
     <div class="kpis">
       <div class="kpi"><b>${esc(h.totals.verified)}</b><span>confirmed hours</span></div>
+      <div class="kpi"><b>${esc(h.totals.pending)}</b><span>hours waiting on a reply</span></div>
+      <div class="kpi"><b>${esc(num1(h.totals.proof + h.totals.self))}</b><span>self-reported hours${h.totals.proof ? `, ${esc(h.totals.proof)} with photo proof` : ""}</span></div>
       <div class="kpi"><b>${esc(h.totals.acts)}</b><span>acts of good and commitments</span></div>
-      <div class="kpi"><b>${esc(h.totals.pending)}</b><span>hours waiting on confirmation</span></div>
-      <div class="kpi"><b>${esc(h.badges.count)}</b><span>badges earned</span></div>
     </div>
     <div class="grid2">
       <div class="stack">
@@ -204,6 +225,7 @@ async function homeView() {
         </div>
       </div>
       <div class="stack">
+        <a class="card challenge-card" href="${href("/points")}"><span class="pill">This month's challenge</span><h2>${esc(h.points.challenge.title)}</h2><p class="muted" style="margin:0">${esc(h.points.challenge.how)}. Finish for 100 bonus points.</p><div class="bar"><i style="width:${pct(h.points.challenge.done, h.points.challenge.goal)}%"></i></div><span class="meta">${Math.min(h.points.challenge.done, h.points.challenge.goal)} of ${h.points.challenge.goal} logged${h.points.challenge.complete ? " · Complete!" : ""}</span></a>
         <a class="card unwrap-teaser" href="${href("/unwrapped")}"><span class="pill sun">Impact Unwrapped</span><h2>Your ${year} in good</h2><p>Your hours, causes, badges and favorite photos from the year, ready to share.</p></a>
         <div class="card">
           <div class="row between"><h2>Skills projects</h2><a class="btn ghost small" href="${href("/projects")}">${h.projects.length ? "All projects" : "Start one"}</a></div>
@@ -216,17 +238,18 @@ async function homeView() {
           ${h.badges.next.length ? `<div class="stack" style="gap:10px"><b>Almost there</b>${h.badges.next.map((b) => `<div style="display:grid;gap:6px"><div class="row between"><span>${esc(b.name)}</span><span class="meta">${pct(b.progress, 1)}%</span></div><div class="bar"><i style="width:${pct(b.progress, 1)}%"></i></div></div>`).join("")}</div>` : ""}
         </div>
         <div class="card">
-          <h2>Verified transcript</h2>
-          ${h.transcripts.ok ? `<p class="muted">Included through ${esc(h.transcripts.via)}. Create a transcript with a check code for college, scholarships and NHS.</p><div><a class="btn small" href="${href("/transcripts")}">My transcripts</a></div>`
-            : `<p class="muted">Verified transcripts come with the Verified Student plan ($39 a year) or when your group is on a paid plan.</p>`}
+          <div class="row between"><h2>${h.pro.ok ? "Pro" : "Go Pro"}</h2>${h.pro.ok ? `<span class="pill ok">Included${h.pro.own ? "" : " with " + esc(h.pro.via)}</span>` : `<span class="pill sun">$5 a month</span>`}</div>
+          ${h.pro.ok ? `<p class="muted" style="margin:0">Verified transcripts and your service resume for college, scholarships and jobs.</p><div class="row" style="gap:8px"><a class="btn small" href="${href("/transcripts")}">Transcripts</a><a class="btn ghost small" href="${href("/resume")}">Service resume</a></div>`
+            : `<p class="muted" style="margin:0">Verified transcripts with a check code, awards tracking and a service resume for applications.</p><div><a class="btn small" href="${href("/pro")}">See Pro</a></div>`}
         </div>
       </div>
     </div>
   </div>`;
+  $("#re-parent")?.addEventListener("click", async (e) => { busy(e.target, true, "Sending…"); try { await api("/api/hub/me/parent-resend", { method: "POST" }); toast("Sent."); } catch (err) { toast(err.message); } busy(e.target, false); });
 }
 const entryRow = (e, removable) => `<div class="entry" style="display:grid;gap:6px;justify-content:stretch">
   <div class="row between"><b>${esc(e.activity)}</b><span class="amt">${e.amount === "Act of good" ? "" : esc(e.amount || hrs(e.hours))}</span></div>
-  <div class="row between"><span class="meta">${esc(dateLine(e))}${e.org_name ? " · " + esc(e.org_name) : ""}</span><span class="row" style="gap:6px">${KIND_PILL(e)}${STATUS[e.status] || ""}${approvalPill(e)}</span></div>
+  <div class="row between"><span class="meta">${esc(dateLine(e))}${e.org_name ? " · " + esc(e.org_name) : ""}</span><span class="row" style="gap:6px">${KIND_PILL(e)}${statusPill(e)}${approvalPill(e)}</span></div>
   ${thumbs(e, removable)}
   ${e.approval === "returned" && e.return_note ? `<span class="meta">Leader note: ${esc(e.return_note)}</span>` : ""}
 </div>`;
@@ -247,7 +270,7 @@ async function logView() {
       </fieldset>
       <div class="form-row">
         <div class="field"><label for="lf-cause">Cause</label><select id="lf-cause" name="cause"><option value="">Choose one</option>${h.causes.map((c) => `<option value="${c.code}" ${proj?.cause === c.code ? "selected" : ""}>${esc(c.label)}</option>`).join("")}</select></div>
-        <div class="field"><label for="lf-org">Organization</label><input id="lf-org" name="org_name" maxlength="140" placeholder="Community Food Bank" value="${esc(proj?.org_name || "")}"></div>
+        <div class="field org-field"><label for="lf-org">Organization</label><input id="lf-org" name="org_name" maxlength="140" placeholder="Start typing: Community Food Bank" value="${esc(proj?.org_name || "")}" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="lf-orgs" aria-autocomplete="list"><input type="hidden" name="org_id" id="lf-orgid"><ul id="lf-orgs" class="org-list" role="listbox" hidden></ul></div>
       </div>
       <div id="lf-ideas" class="ideas" aria-live="polite"></div>
       <div class="field"><label for="lf-act">What did you do?</label><input id="lf-act" name="activity" required maxlength="140" placeholder="Sorted food at the food bank"></div>
@@ -266,11 +289,13 @@ async function logView() {
       ${h.groups.length ? `<div class="field"><label for="lf-group">Count it toward a group</label><select id="lf-group" name="group_id"><option value="">Just for me</option>${h.groups.map((g) => `<option value="${g.id}" ${params.get("group") === g.id ? "selected" : ""}>${esc(g.name)}</option>`).join("")}</select></div>` : ""}
       <fieldset class="stack" style="border:0;padding:0;margin:0;gap:10px">
         <legend style="font-weight:700;padding:0;margin-bottom:6px">Who can confirm it?</legend>
-        <p class="muted" style="font-size:.95rem">We'll email them one link to confirm. Confirmed activity counts toward badges and transcripts. For a foster or rescue, this is usually someone at the shelter or rescue group.</p>
-        <div class="form-row">
+        <p id="lf-orgnote" class="alert success" hidden></p>
+        <p class="muted" style="font-size:.95rem" id="lf-contact-help">We'll email them one link to confirm, and remind them if they don't reply. Confirmed activity earns full points and counts toward badges and transcripts. For a foster or rescue, this is usually someone at the shelter or rescue group.</p>
+        <div class="form-row" id="lf-contact">
           <div class="field"><label for="lf-sn">Their name</label><input id="lf-sn" name="supervisor_name" maxlength="120" autocomplete="off"></div>
           <div class="field"><label for="lf-se">Their email</label><input id="lf-se" name="supervisor_email" type="email" inputmode="email" maxlength="160" autocomplete="off"></div>
         </div>
+        <label class="check"><input type="checkbox" id="lf-none" name="no_contact"><span>No one to ask right now. It will count as self-reported (half points) until someone confirms it.</span></label>
       </fieldset>
       <div class="field"><label for="lf-ref">What did you learn or notice? <span class="muted">(optional)</span></label><textarea id="lf-ref" name="reflection" rows="3" maxlength="2000"></textarea></div>
       <div class="field"><label for="lf-photo">Photos for your memory book <span class="muted">(up to 3, optional)</span></label><input id="lf-photo" type="file" accept="image/*" multiple><div id="lf-previews" class="thumbs"></div><span class="muted" style="font-size:.9rem">Your photos show up in your memory book and your Impact Unwrapped at the end of the year.</span></div>
@@ -313,16 +338,47 @@ async function logView() {
     const r = h.recentActivities[Number(b.dataset.again)];
     f.querySelector(`input[name=kind][value=${r.kind || "hours"}]`).checked = true;
     f.activity.value = r.activity || ""; f.org_name.value = r.org_name || ""; f.cause.value = r.cause || ""; f.unit.value = r.unit || "";
+    setOrg(null);
     f.supervisor_name.value = r.supervisor_name || ""; f.supervisor_email.value = r.supervisor_email || ""; f.hours.value = Number(r.hours) > 0 && r.kind !== "ongoing" ? r.hours : "";
     if (f.group_id && r.group_id) f.group_id.value = r.group_id;
     if (f.project_id && r.project_id) f.project_id.value = r.project_id;
     sync(); ideas(); f.date.focus();
   }));
+  // Organization directory: pick a saved organization and the request goes to their contact automatically
+  let orgTimer, orgPicked = null;
+  const orgList = $("#lf-orgs"), orgInput = $("#lf-org");
+  const setOrg = (o) => {
+    orgPicked = o; $("#lf-orgid").value = o?.id || "";
+    const auto = Boolean(o?.has_contact);
+    $("#lf-orgnote").hidden = !auto;
+    if (auto) $("#lf-orgnote").innerHTML = `We'll send this to ${esc(o.name)}'s volunteer contact to confirm. <button type="button" class="linkish" id="lf-other">Ask someone else</button>`;
+    $("#lf-contact").hidden = auto; $("#lf-contact-help").hidden = auto;
+    $("#lf-other")?.addEventListener("click", () => { $("#lf-orgnote").hidden = true; $("#lf-contact").hidden = false; $("#lf-contact-help").hidden = false; $("#lf-orgid").value = ""; f.supervisor_email.focus(); });
+  };
+  const closeOrgs = () => { orgList.hidden = true; orgInput.setAttribute("aria-expanded", "false"); };
+  orgInput.addEventListener("input", () => {
+    if (orgPicked && orgInput.value !== orgPicked.name) setOrg(null);
+    clearTimeout(orgTimer);
+    const q = orgInput.value.trim();
+    if (q.length < 2) return closeOrgs();
+    orgTimer = setTimeout(async () => {
+      try {
+        const { orgs } = await api(`/api/hub/orgs?q=${encodeURIComponent(q)}`);
+        if (!orgs.length) return closeOrgs();
+        orgList.innerHTML = orgs.map((o, i) => `<li role="option" tabindex="-1" data-o="${i}"><b>${esc(o.name)}</b>${o.has_contact ? `<span class="meta">Confirms on My Impact Hub</span>` : ""}</li>`).join("");
+        orgList.hidden = false; orgInput.setAttribute("aria-expanded", "true");
+        $$("[data-o]", orgList).forEach((li) => li.addEventListener("mousedown", (ev) => { ev.preventDefault(); const o = orgs[Number(li.dataset.o)]; orgInput.value = o.name; setOrg(o); closeOrgs(); }));
+      } catch { closeOrgs(); }
+    }, 200);
+  });
+  orgInput.addEventListener("blur", () => setTimeout(closeOrgs, 150));
+  $("#lf-none").addEventListener("change", (e) => { $("#lf-contact").hidden = e.target.checked || Boolean(orgPicked?.has_contact && $("#lf-orgid").value); });
   sync(); ideas();
   f.addEventListener("submit", async (e) => {
     e.preventDefault();
     const b = f.querySelector("button[type=submit]"); busy(b, true, "Saving…");
-    const data = Object.fromEntries(new FormData(f)); data.honor = $("#lf-honor").checked;
+    const data = Object.fromEntries(new FormData(f)); data.honor = $("#lf-honor").checked; data.no_contact = $("#lf-none").checked;
+    if (!data.org_id) delete data.org_id;
     const k = data.kind;
     if (k === "ongoing") { data.hours = $("#lf-hours2").value; delete data.project_id; } else { delete data.end_date; }
     if (k === "hours") { delete data.quantity; delete data.unit; }
@@ -330,7 +386,7 @@ async function logView() {
       const { entry } = await api("/api/hub/entries", { method: "POST", body: data });
       if (photos.length) { busy(b, true, "Adding photos…"); const failed = await uploadPhotos(entry.id, photos.map((p) => p.file)); if (failed) toast(`Saved, but ${failed} photo${failed > 1 ? "s" : ""} didn't upload. You can add them from My impact.`); }
       homeCache = null;
-      toast(entry.status === "awaiting_supervisor" ? "Saved. We emailed them to confirm." : "Saved.");
+      toast(entry.status === "awaiting_supervisor" ? "Saved. We emailed them to confirm." : "Saved as self-reported.");
       go(data.project_id ? "/projects/" + data.project_id : "/hours");
     } catch (err) { busy(b, false); $("#lf-msg").innerHTML = `<div class="alert error">${esc(err.message)}</div>`; }
   });
@@ -481,6 +537,7 @@ async function unwrappedView(year) {
   const thisYear = new Date().getFullYear();
   const y = Number(year) || thisYear;
   const u = await api(`/api/hub/unwrapped/${y}`);
+  const pro = (homeCache || await api("/api/hub/home")).pro?.ok;
   const years = Array.from({ length: 4 }, (_, i) => thisYear - i);
   const picker = `<div class="field" style="min-width:140px"><label for="uy">Year</label><select id="uy">${years.map((x) => `<option ${x === y ? "selected" : ""}>${x}</option>`).join("")}</select></div>`;
   if (!u.activities && !u.commitments) {
@@ -502,6 +559,8 @@ async function unwrappedView(year) {
       ${u.badges.length ? `<section class="story-card coral"><span class="story-kicker">New this year</span><b class="story-big">${u.badges.length}</b><h2>${u.badges.length === 1 ? "badge" : "badges"} earned</h2><div class="story-badges">${u.badges.slice(0, 8).map((b) => `<span class="story-badge">${esc(b.name)}</span>`).join("")}</div></section>` : ""}
       ${u.photos.length ? `<section class="story-card paper wide"><span class="story-kicker">Your year in pictures</span><div class="story-photos">${u.photos.map((p) => `<img src="${esc(p.url)}" alt="${esc(p.activity)}" loading="lazy">`).join("")}</div></section>` : ""}
       <section class="story-card navy wide"><span class="story-kicker">Share your year</span><h2>Do good together. See it add up.</h2><p>Save your story image for Instagram or LinkedIn, or share it with friends.</p>
+        <div class="row themes" role="radiogroup" aria-label="Story design" style="justify-content:center">${Object.entries(THEMES).map(([k, t], i) => `<label class="theme-opt"><input type="radio" name="th" value="${k}" ${i === 0 ? "checked" : ""} ${t.pro && !pro ? "disabled" : ""}><span style="background:${t.bg};color:${t.ink}">${esc(t.name)}${t.pro ? " · Pro" : ""}</span></label>`).join("")}</div>
+        ${pro ? "" : `<p style="font-size:.95rem">More designs come with <a href="${href("/pro")}" style="color:inherit">Pro</a>.</p>`}
         <div class="row" style="justify-content:center"><button class="btn" type="button" id="u-img">Save story image</button><button class="btn ghost light" type="button" id="u-share">Share</button></div></section>
     </div>
   </div>`;
@@ -510,26 +569,32 @@ async function unwrappedView(year) {
   $("#u-share").addEventListener("click", async () => {
     try { if (navigator.share) await navigator.share({ title: `My ${y} Impact Unwrapped`, text: summary, url: "https://thatsjustgood.com/impact-hub" }); else { await navigator.clipboard.writeText(summary + " https://thatsjustgood.com/impact-hub"); toast("Copied. Paste it anywhere."); } } catch {}
   });
-  $("#u-img").addEventListener("click", async (e) => { busy(e.target, true, "Making image…"); try { await storyImage(u); } catch { toast("We couldn't make the image. Try again."); } busy(e.target, false); });
+  $("#u-img").addEventListener("click", async (e) => { busy(e.target, true, "Making image…"); try { await storyImage(u, THEMES[document.querySelector("input[name=th]:checked")?.value || "navy"]); } catch { toast("We couldn't make the image. Try again."); } busy(e.target, false); });
 }
-async function storyImage(u) {
+const THEMES = {
+  navy: { name: "Navy", bg: "#13294B", ink: "#FFFFFF", soft: "#D6E2EE", a: "#FF5B4A", b: "#FFC83D", hi: "#8ED1FC", big: "#FFC83D" },
+  coral: { name: "Coral", bg: "#FF5B4A", ink: "#13294B", soft: "#13294B", a: "#FFC83D", b: "#8ED1FC", hi: "#FFFFFF", big: "#FFFFFF", pro: true },
+  sky: { name: "Sky", bg: "#8ED1FC", ink: "#13294B", soft: "#13294B", a: "#FFFFFF", b: "#FF5B4A", hi: "#13294B", big: "#FF5B4A", pro: true },
+  sun: { name: "Sunshine", bg: "#FFC83D", ink: "#13294B", soft: "#13294B", a: "#FF5B4A", b: "#FFFFFF", hi: "#13294B", big: "#FF5B4A", pro: true },
+};
+async function storyImage(u, th = THEMES.navy) {
   await document.fonts?.ready;
   const c = document.createElement("canvas"); c.width = 1080; c.height = 1920;
   const x = c.getContext("2d");
-  x.fillStyle = "#13294B"; x.fillRect(0, 0, 1080, 1920);
-  x.fillStyle = "#FF5B4A"; x.beginPath(); x.arc(980, 180, 260, 0, Math.PI * 2); x.fill();
-  x.fillStyle = "#FFC83D"; x.beginPath(); x.arc(1020, 1760, 190, 0, Math.PI * 2); x.fill();
-  const t = (s, y, size, color = "#FFFFFF", weight = 800, font = "Unbounded") => { x.fillStyle = color; x.font = `${weight} ${size}px ${font}, sans-serif`; x.fillText(s, 90, y); };
-  t(`MY ${u.year}`, 300, 64, "#8ED1FC");
+  x.fillStyle = th.bg; x.fillRect(0, 0, 1080, 1920);
+  x.fillStyle = th.a; x.beginPath(); x.arc(980, 180, 260, 0, Math.PI * 2); x.fill();
+  x.fillStyle = th.b; x.beginPath(); x.arc(1020, 1760, 190, 0, Math.PI * 2); x.fill();
+  const t = (s, y, size, color = th.ink, weight = 800, font = "Unbounded") => { x.fillStyle = color; x.font = `${weight} ${size}px ${font}, sans-serif`; x.fillText(s, 90, y); };
+  t(`MY ${u.year}`, 300, 64, th.hi);
   t("IMPACT", 400, 110); t("UNWRAPPED", 520, 110);
-  t(String(u.hours), 760, 190, "#FFC83D"); t("hours of good", 830, 52, "#FFFFFF", 600, "Figtree");
+  t(String(u.hours), 760, 190, th.big); t("hours of good", 830, 52, th.ink, 600, "Figtree");
   let y = 980;
-  const line = (big, small) => { t(big, y, 84, "#FFFFFF"); t(small, y + 56, 44, "#D6E2EE", 600, "Figtree"); y += 170; };
+  const line = (big, small) => { t(big, y, 84, th.ink); t(small, y + 56, 44, th.soft, 600, "Figtree"); y += 170; };
   if (u.acts) line(String(u.acts), u.acts === 1 ? "act of good" : "acts of good");
   if (u.organizations) line(String(u.organizations), u.organizations === 1 ? "organization helped" : "organizations helped");
   if (u.badges.length) line(String(u.badges.length), u.badges.length === 1 ? "new badge" : "new badges");
-  if (u.top_cause && y < 1560) { t("I was", y, 44, "#D6E2EE", 600, "Figtree"); t(u.persona.replace(/^The /, "the "), y + 70, 60, "#8ED1FC"); }
-  t("My Impact Hub by That's Just Good", 1820, 36, "#FFFFFF", 700, "Figtree");
+  if (u.top_cause && y < 1560) { t("I was", y, 44, th.soft, 600, "Figtree"); t(u.persona.replace(/^The /, "the "), y + 70, 60, th.hi); }
+  t("My Impact Hub by That's Just Good", 1820, 36, th.ink, 700, "Figtree");
   const a = document.createElement("a"); a.href = c.toDataURL("image/png"); a.download = `impact-unwrapped-${u.year}.png`; a.click();
 }
 
@@ -538,7 +603,8 @@ async function badgesView() {
   const r = await api("/api/hub/badges");
   const groups = [...new Set(r.badges.map((b) => b.group))];
   app.innerHTML = `<div class="stack-lg">
-    <div><h1>Badges</h1><p class="muted">${r.earnedCount} earned. Badges count confirmed or approved activity: hours, acts of good, commitments like fostering, and skills projects.</p></div>
+    ${rewardsTabs("/badges")}
+    <div><p class="muted">${r.earnedCount} earned. Badges count confirmed or approved activity: hours, acts of good, commitments like fostering, and skills projects.</p></div>
     ${groups.map((g) => `<section class="stack"><h2>${esc(g)}</h2><div class="badge-grid">${r.badges.filter((b) => b.group === g).map((b) => `<div class="badge-card ${b.earned ? "" : "locked"}">
       ${badgeEl(b)}<b>${esc(b.name)}</b>${b.stars ? `<span class="stars" aria-label="${b.stars} stars">${"★".repeat(b.stars)}</span>` : ""}<small>${esc(b.how)}</small>
       ${!b.earned && b.progress > 0 ? `<div class="bar" style="width:100%"><i style="width:${pct(b.progress, 1)}%"></i></div>` : ""}
@@ -599,7 +665,7 @@ async function groupView(id, tab) {
     box.innerHTML = `<div class="grid2"><div class="stack">
       <div class="kpis"><div class="kpi"><b>${esc(v.total_hours)}</b><span>approved hours${g.goal_hours ? ` of ${esc(g.goal_hours)} goal` : ""}</span></div>${v.total_acts ? `<div class="kpi"><b>${v.total_acts}</b><span>acts of good and commitments</span></div>` : ""}<div class="kpi"><b>${v.members}</b><span>members</span></div></div>
       ${g.goal_hours ? `<div class="card"><b>${esc(g.goal_label || "Group goal")}</b><div class="bar"><i style="width:${pct(v.total_hours, g.goal_hours)}%"></i></div><span class="muted">${pct(v.total_hours, g.goal_hours)}% of ${esc(g.goal_hours)} hours${g.goal_ends ? " by " + esc(dateNice(g.goal_ends)) : ""}</span></div>` : ""}
-      <div class="card"><h2>Leaderboard</h2>${v.leaderboard.some((r) => r.hours > 0) ? `<ol class="list" style="padding:0;margin:0;list-style:none">${v.leaderboard.filter((r) => r.hours > 0).map((r, i) => `<li><span><b>${i + 1}.</b> ${esc(r.name)}</span><span>${hrs(r.hours)}</span></li>`).join("")}</ol>` : `<p class="muted">Approved hours show up here.</p>`}</div>
+      <div class="card"><div class="row between"><h2>This month's leaderboard</h2><span class="pill sun">${esc(v.challenge.title)}</span></div>${v.leaderboard.length ? `<ol class="list" style="padding:0;margin:0;list-style:none">${v.leaderboard.map((r, i) => `<li${r.me ? ' class="me"' : ""}><span><b>${i + 1}.</b> ${esc(r.name)}${r.me ? " (you)" : ""}</span><span>${esc(r.points.toLocaleString())} pts</span></li>`).join("")}</ol>` : `<p class="muted">Good Points from activity logged for this group show up here. Challenge: ${esc(v.challenge.how)}.</p>`}<span class="meta">Teens show as first name and last initial, and only after a parent approves.</span></div>
     </div><div class="stack">
       <div class="card"><h2>Group badges</h2><div class="badge-grid" style="grid-template-columns:repeat(2,minmax(0,1fr))">${v.badges.map((b) => `<div class="badge-card ${b.earned ? "" : "locked"}" style="border:0;padding:6px"><span class="badge giving" aria-hidden="true">${esc(b.label)}</span><b>${esc(b.name)}</b><small>${esc(b.how)}</small></div>`).join("")}</div></div>
       ${!lead ? `<div class="no-print"><button class="btn ghost small" id="leave" type="button">Leave group</button></div>` : ""}
@@ -618,7 +684,7 @@ async function groupView(id, tab) {
         <div><b>${esc(e.activity)}</b>${e.org_name ? ` · ${esc(e.org_name)}` : ""}<br><span class="meta">${esc(dateLine(e))}${e.supervisor_email ? " · Supervisor: " + esc(e.supervisor_name || e.supervisor_email) : " · No supervisor listed"}</span></div>
         ${e.reflection ? `<p class="meta">“${esc(e.reflection)}”</p>` : ""}
         ${thumbs(e)}
-        <div class="row" style="gap:8px">${KIND_PILL(e)}${STATUS[e.status] || ""}
+        <div class="row" style="gap:8px">${KIND_PILL(e)}${statusPill(e)}
           <button class="btn small" type="button" data-ok="${e.id}">Approve</button><button class="btn ghost small" type="button" data-back="${e.id}">Send back</button></div>
       </div>`).join("")}</div></div>` : `<div class="card empty"><p>You're all caught up.</p></div>`}
     </div>`;
@@ -701,10 +767,10 @@ async function groupView(id, tab) {
 async function transcriptsView() {
   const r = await api("/api/hub/transcripts");
   app.innerHTML = `<div class="stack-lg" style="max-width:820px">
-    <h1>Verified transcripts</h1>
+    <div class="row between"><h1>Verified transcripts</h1>${r.access.ok ? `<a class="btn ghost small" href="${href("/resume")}">Service resume</a>` : ""}</div>
     <p class="muted">A transcript is a snapshot of your confirmed hours with a check code. Colleges, scholarship programs and employers can confirm it's real.</p>
     ${r.access.ok ? `<div class="card"><div class="row between"><span>Included through <b>${esc(r.access.via)}</b>.</span><button class="btn" id="mk" type="button">Create a new transcript</button></div><div id="mk-msg" aria-live="polite"></div></div>`
-      : `<div class="card"><b>Transcripts come with the Verified Student plan ($39 a year) or a paid group plan.</b><p class="muted">Email <a href="mailto:dogood@thatsjustgood.com?subject=Verified%20Student">dogood@thatsjustgood.com</a> to get the Verified Student plan, or ask your group leader about upgrading.</p></div>`}
+      : `<div class="card"><b>Transcripts come with Pro ($5 a month), or free when your group or company is on a paid plan.</b><div><a class="btn small" href="${href("/pro")}">See Pro</a></div></div>`}
     <div class="card"><h2>My transcripts</h2>${r.transcripts.length ? `<div class="list">${r.transcripts.map((t) => `<a class="rowlink" href="${esc(t.url)}" target="_blank" rel="noopener"><span><b>${esc(t.code)}</b><br><span class="meta">${esc(dateNice(t.created_at.slice(0, 10)))} · ${hrs(t.total)}</span></span><span class="btn ghost small">Open</span></a>`).join("")}</div>` : `<p class="muted">None yet.</p>`}</div>
   </div>`;
   $("#mk")?.addEventListener("click", async (e) => {
@@ -745,6 +811,9 @@ async function confirmView(tok) {
     <div class="list"><div><span class="meta">Activity</span><b>${esc(e.activity)}</b></div>${e.org_name ? `<div><span class="meta">Organization</span><b>${esc(e.org_name)}</b></div>` : ""}<div><span class="meta">${e.kind === "ongoing" ? "Dates" : "Date"}</span><b>${esc(dateLine(e))}</b></div><div><span class="meta">Amount</span><b>${esc(e.amount)}</b></div></div>
     <div id="cf-area">${done ? `<div class="alert ${e.status === "verified" ? "success" : ""}">${e.status === "verified" ? "This is confirmed." : "You declined this."}</div>`
       : `<div class="row"><button class="btn" type="button" data-d="confirm">Yes, confirm this</button><button class="btn ghost" type="button" data-d="decline">This isn't right</button></div>`}</div>
+    ${r.others?.length ? `<div class="stack" style="gap:10px"><h2 style="font-size:1.15rem">${r.others.length} more waiting for you</h2>
+      <div class="list">${r.others.map((o) => `<div style="display:grid;gap:2px;justify-content:stretch"><div class="row between"><b>${esc(o.name)}</b><span>${esc(o.amount)}</span></div><span class="meta">${esc(o.activity)} · ${esc(dateLine(o))}</span></div>`).join("")}</div>
+      <div id="cf-all"><button class="btn" type="button" data-all="1">Confirm all ${r.others.length + (done ? 0 : 1)}</button></div></div>` : ""}
     <p class="muted" style="font-size:.9rem">My Impact Hub by That's Just Good helps volunteers keep a trusted record of their service. No account needed to confirm.</p>
   </div>`;
   $$("[data-d]").forEach((b) => b.addEventListener("click", async () => {
@@ -752,6 +821,111 @@ async function confirmView(tok) {
     try { const res = await api(`/api/hub/confirm/${encodeURIComponent(tok)}`, { method: "POST", body: { decision: b.dataset.d } }); $("#cf-area").innerHTML = `<div class="alert ${res.status === "verified" ? "success" : ""}">${res.status === "verified" ? "Thank you! It's confirmed." : "Thanks for letting us know. It won't count as confirmed."}</div>`; }
     catch (err) { busy(b, false); toast(err.message); }
   }));
+  $("[data-all]")?.addEventListener("click", async (ev) => {
+    busy(ev.target, true, "Confirming…");
+    try { const res = await api(`/api/hub/confirm/${encodeURIComponent(tok)}`, { method: "POST", body: { decision: "confirm", all: true } }); $("#cf-all").innerHTML = `<div class="alert success">Thank you! You confirmed ${res.count} ${res.count === 1 ? "activity" : "activities"}.</div>`; $("#cf-area").innerHTML = ""; }
+    catch (err) { busy(ev.target, false); toast(err.message); }
+  });
+}
+
+/* ---------------- Good Points ---------------- */
+const rewardsTabs = (cur) => `<div class="row between"><h1>Rewards</h1></div><nav class="subtabs" aria-label="Rewards">${[["/points", "Good Points"], ["/badges", "Badges"]].map(([p, l]) => `<a href="${href(p)}" ${p === cur ? 'aria-current="page"' : ""}>${l}</a>`).join("")}</nav>`;
+async function pointsView() {
+  const r = await api("/api/hub/points");
+  const c = r.challenge;
+  app.innerHTML = `<div class="stack-lg">
+    ${rewardsTabs("/points")}
+    <div class="grid2">
+      <div class="stack">
+        <div class="card points-card">
+          <div class="row between"><span class="pill sun">${esc(r.level.name)}</span><span class="meta">${r.level.next ? `${esc(r.level.to_next.toLocaleString())} points to ${esc(r.level.next)}` : "You reached the top level"}</span></div>
+          <div class="row between" style="align-items:flex-end"><b class="points-big">${esc(r.total.toLocaleString())}</b><span>Good Points</span></div>
+          <div class="bar"><i style="width:${pct(r.level.progress, 1)}%"></i></div>
+          <div class="row" style="gap:8px">${r.levels.map((l) => `<span class="pill ${l.name === r.level.name ? "sun" : ""}">${esc(l.name)} · ${esc(l.min.toLocaleString())}</span>`).join("")}</div>
+        </div>
+        ${r.waiting_to_double ? `<div class="alert">You have <b>${esc(r.waiting_to_double)}</b> more points waiting. Self-reported activity earns half points until someone confirms it. <a href="${href("/hours")}">See what's waiting</a></div>` : ""}
+        <div class="card challenge-card"><span class="pill">This month's challenge</span><h2>${esc(c.title)}</h2><p class="muted" style="margin:0">${esc(c.how)}. Finish with confirmed activity for 100 bonus points.</p>
+          <div class="bar"><i style="width:${pct(c.done, c.goal)}%"></i></div><span class="meta">${Math.min(c.done, c.goal)} of ${c.goal} logged, ${Math.min(c.confirmed, c.goal)} confirmed${c.complete ? " · Complete!" : ""}</span></div>
+        <div class="card"><h2>Where your points came from</h2><div class="list">
+          ${[["Activity", r.breakdown.activity], ["Badges", r.breakdown.badges], ["Skills projects", r.breakdown.projects], ["Monthly streaks", r.breakdown.streaks], ["Challenges", r.breakdown.challenges]].map(([l, n]) => `<div><span>${l}</span><b>${esc(n.toLocaleString())}</b></div>`).join("")}
+        </div>${r.streak_months >= 2 ? `<p class="meta">You're on a ${r.streak_months}-month streak.</p>` : ""}</div>
+        <div class="card"><h2>Recent points</h2>${r.recent.length ? `<div class="list">${r.recent.map((x) => `<div><span>${esc(x.activity)}<br><span class="meta">${esc(dateNice(x.date))}${x.confirmed ? "" : " · half points until confirmed"}</span></span><b>+${esc(x.points)}</b></div>`).join("")}</div>` : `<p class="muted">Log your first activity to start earning.</p>`}</div>
+      </div>
+      <div class="stack">
+        <div class="card"><h2>How to earn</h2><div class="list">${r.rules.map(([l, n]) => `<div><span>${esc(l)}</span><b>+${n}</b></div>`).join("")}</div><p class="meta">Self-reported activity earns half until it's confirmed. Points can't be bought, and Pro doesn't earn extra.</p></div>
+        <div class="card unwrap-teaser" style="cursor:default"><span class="pill sun">Coming soon</span><h2>Trade points for rewards</h2><p>Perks, merch and experiences from That's Just Good partners, plus VIP spots at our events.</p></div>
+      </div>
+    </div>
+  </div>`;
+}
+
+/* ---------------- Pro ---------------- */
+const PRO_FEATURES = [["Verified transcripts with a check code", true], ["Service resume for college, scholarship and job applications", true], ["Premium Impact Unwrapped designs", true], ["Awards tracking and proof packets", false], ["Custom public profile page", false], ["Printed memory book option", false]];
+async function proView() {
+  const r = await api("/api/hub/pro");
+  const paid = new URLSearchParams(location.search).get("paid");
+  if (paid) homeCache = null;
+  app.innerHTML = `<div class="stack-lg" style="max-width:900px">
+    <div><h1>My Impact Hub Pro</h1><p class="muted">Everything in Free, plus the records that help with college, scholarships and jobs.</p></div>
+    ${paid ? `<div class="alert success">Welcome to Pro! It can take a minute to show up.</div>` : ""}
+    ${r.access.ok ? `<div class="card"><div class="row between"><b>You have Pro${r.access.own ? "" : ` through ${esc(r.access.via)}`}.</b>${r.has_billing ? `<button class="btn ghost small" type="button" id="portal">Manage billing</button>` : ""}</div><div class="row" style="gap:8px"><a class="btn small" href="${href("/transcripts")}">Transcripts</a><a class="btn ghost small" href="${href("/resume")}">Service resume</a><a class="btn ghost small" href="${href("/unwrapped")}">Unwrapped designs</a></div></div>`
+      : `<div class="pro-plans">
+          <div class="card"><span class="meta">Monthly</span><b class="points-big">$5</b><span>a month</span><button class="btn" type="button" data-buy="month">${r.teen ? "Ask my parent" : "Get Pro monthly"}</button></div>
+          <div class="card featured"><span class="pill sun" style="justify-self:start">Save $12</span><b class="points-big">$48</b><span>a year</span><button class="btn" type="button" data-buy="year">${r.teen ? "Ask my parent" : "Get Pro yearly"}</button></div>
+        </div>
+        ${r.teen ? `<p class="muted">Because you're under 18, we'll email your parent a link to upgrade. You can't be charged without them.</p>` : `<p class="muted">Cancel any time. Free with any paid group or company plan, so ask your club or employer first.</p>`}
+        <div id="buy-msg" aria-live="polite"></div>`}
+    <div class="card"><h2>What's in Pro</h2><ul class="ticks">${PRO_FEATURES.map(([f, live]) => `<li>${esc(f)}${live ? "" : ` <span class="pill">Coming soon</span>`}</li>`).join("")}</ul>
+      <p class="meta">Free always includes logging, confirmation and reminders, Good Points and badges, challenges, the memory book, Impact Unwrapped and parent view.</p></div>
+  </div>`;
+  $$("[data-buy]").forEach((b) => b.addEventListener("click", async () => {
+    busy(b, true, "One moment…");
+    try {
+      const res = await api("/api/hub/pro/checkout", { method: "POST", body: { interval: b.dataset.buy } });
+      if (res.asked_parent) { busy(b, false); $("#buy-msg").innerHTML = `<div class="alert success">We emailed your parent a link to upgrade.</div>`; return; }
+      location.href = res.url;
+    } catch (err) { busy(b, false); $("#buy-msg").innerHTML = `<div class="alert error">${esc(err.message)}</div>`; }
+  }));
+  $("#portal")?.addEventListener("click", async (e) => { busy(e.target, true); try { location.href = (await api("/api/hub/pro/portal", { method: "POST" })).url; } catch (err) { busy(e.target, false); toast(err.message); } });
+}
+
+/* ---------------- Service resume (Pro) ---------------- */
+async function resumeView() {
+  let r;
+  try { r = await api("/api/hub/resume"); }
+  catch (e) { app.innerHTML = `<div class="card" style="max-width:640px"><h1>Service resume</h1><p class="muted">${esc(e.message)}</p><div><a class="btn" href="${href("/pro")}">See Pro</a></div></div>`; return; }
+  const text = [`${r.name}${r.grad_year ? `, Class of ${r.grad_year}` : ""}`, `Verified community service: ${r.total} hours`, "", ...r.organizations.map((o) => `${o.org_name} (${dateNice(o.first)} to ${dateNice(o.last)}): ${o.hours} hours. ${o.activities.join("; ")}.`), ...(r.projects.length ? ["", "Skills-based projects", ...r.projects.map((p) => `${p.title}${p.org_name ? ", " + p.org_name : ""} (${p.skill}): ${p.outcome}`)] : [])].join("\n");
+  app.innerHTML = `<div class="stack" style="max-width:860px">
+    <div class="row between no-print"><div><h1>Service resume</h1><p class="muted">Confirmed activity only, grouped by organization. Paste it into college, scholarship or job applications.</p></div><div class="row" style="gap:8px"><button class="btn ghost small" type="button" id="copy">Copy as text</button><button class="btn small" type="button" onclick="print()">Print or save as PDF</button></div></div>
+    <div class="transcript-doc">
+      <div class="row between"><div><h2 style="margin:0">${esc(r.name)}</h2>${r.grad_year ? `<span class="muted">Class of ${esc(r.grad_year)}</span>` : ""}</div><div style="text-align:right"><b style="font-size:1.6rem">${esc(r.total)}</b><br><span class="muted">confirmed service hours</span></div></div>
+      ${r.organizations.map((o) => `<div class="resume-item"><div class="row between"><b>${esc(o.org_name)}</b><span class="muted">${esc(dateNice(o.first))} to ${esc(dateNice(o.last))} · ${esc(o.hours)} hours</span></div>${o.causes.length ? `<span class="muted">${esc(o.causes.join(", "))}</span>` : ""}<ul>${o.activities.map((a) => `<li>${esc(a)}</li>`).join("")}</ul></div>`).join("") || `<p class="muted">Nothing confirmed yet.</p>`}
+      ${r.projects.length ? `<h3>Skills-based projects</h3>${r.projects.map((p) => `<div class="resume-item"><div class="row between"><b>${esc(p.title)}</b><span class="muted">${esc(p.skill)}</span></div>${p.org_name ? `<span class="muted">${esc(p.org_name)}</span>` : ""}<p style="margin:4px 0 0">${esc(p.outcome || "")}</p></div>`).join("")}` : ""}
+      ${r.badges.length ? `<p class="muted" style="font-size:.9rem">Recognition on My Impact Hub: ${esc(r.badges.slice(0, 8).join(", "))}.</p>` : ""}
+    </div>
+  </div>`;
+  $("#copy").addEventListener("click", async () => { try { await navigator.clipboard.writeText(text); toast("Copied."); } catch { toast("Couldn't copy. Try Print instead."); } });
+}
+
+/* ---------------- Public: parent view ---------------- */
+async function parentView(tok) {
+  chrome(Boolean(token && me));
+  const r = await api(`/api/hub/parent/${encodeURIComponent(tok)}`);
+  const first = esc(r.name.split(" ")[0]);
+  const paid = new URLSearchParams(location.search).get("paid");
+  app.innerHTML = `<div class="stack-lg" style="max-width:860px;margin:0 auto">
+    <div><span class="pill sky">Parent view</span><h1 style="margin-top:8px">${esc(r.name)}'s volunteer record</h1><p class="muted">This private link lets you see everything ${first} logs on My Impact Hub. No account needed.</p></div>
+    ${paid ? `<div class="alert success">Thank you! ${first} has Pro now.</div>` : ""}
+    <div class="card"><h2>${r.status === "approved" ? "You approved this account" : r.status === "revoked" ? "You removed your approval" : `Approve ${first}'s account`}</h2>
+      <p class="muted" style="margin:0">Teen accounts are private by default. Approving lets ${first} show as "${esc(r.name.split(" ")[0])} ${esc((r.name.split(" ").at(-1) || "")[0] || "")}." on their group's monthly leaderboard. Photos stay visible only to ${first}, you and their group leaders.</p>
+      <div class="row" style="gap:8px">${r.status === "approved" ? `<button class="btn ghost small" type="button" data-pa="revoke">Remove approval</button>` : `<button class="btn" type="button" data-pa="approve">Approve</button>`}</div></div>
+    <div class="kpis"><div class="kpi"><b>${esc(r.totals.verified)}</b><span>confirmed hours</span></div><div class="kpi"><b>${esc(r.totals.all)}</b><span>hours logged</span></div><div class="kpi"><b>${esc(r.totals.acts)}</b><span>acts of good and commitments</span></div><div class="kpi"><b>${esc(r.points.toLocaleString())}</b><span>Good Points</span></div></div>
+    ${r.groups.length ? `<p><b>Groups:</b> ${esc(r.groups.join(", "))}</p>` : ""}
+    <div class="card"><h2>Activity</h2>${r.entries.length ? `<div class="list">${r.entries.map((e) => entryRow(e)).join("")}</div>` : `<p class="muted">Nothing logged yet.</p>`}</div>
+    ${r.can_upgrade ? `<div class="card"><h2>Pro for ${first}</h2><p class="muted" style="margin:0">Verified transcripts with a check code and a service resume for college and scholarship applications. $5 a month or $48 a year. Cancel any time.</p><div class="row" style="gap:8px"><button class="btn" type="button" data-pro="year">$48 a year</button><button class="btn ghost" type="button" data-pro="month">$5 a month</button></div></div>` : r.pro ? `<p class="muted">${first} has Pro.</p>` : ""}
+  </div>`;
+  $$("[data-pa]").forEach((b) => b.addEventListener("click", async () => { busy(b, true); try { await api(`/api/hub/parent/${encodeURIComponent(tok)}`, { method: "POST", body: { action: b.dataset.pa } }); parentView(tok); } catch (err) { busy(b, false); toast(err.message); } }));
+  $$("[data-pro]").forEach((b) => b.addEventListener("click", async () => { busy(b, true, "One moment…"); try { location.href = (await api(`/api/hub/parent/${encodeURIComponent(tok)}/pro`, { method: "POST", body: { interval: b.dataset.pro } })).url; } catch (err) { busy(b, false); toast(err.message); } }));
 }
 
 boot();

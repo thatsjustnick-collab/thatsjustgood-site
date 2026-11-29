@@ -81,6 +81,13 @@ function memoryStore() {
         db.photos[path] = { contentType, size: bytes.length, bytes };
         return `/dev-photos/${path}`;
       },
+      // Private photos (My Impact Hub): stored as "private:<path>", shown through short-lived links.
+      async uploadPrivate(path, bytes, contentType) {
+        db.photos[path] = { contentType, size: bytes.length, bytes };
+        return `private:${path}`;
+      },
+      async signed(paths) { return Object.fromEntries(paths.map((p) => [p, `/dev-photos/${p}`])); },
+      async removePrivate(paths) { for (const p of paths) delete db.photos[p]; },
     },
     _db: db,
   };
@@ -151,6 +158,18 @@ async function supabaseStore() {
         if (error) throw error;
         return sb.storage.from("event-photos").getPublicUrl(path).data.publicUrl;
       },
+      async uploadPrivate(path, bytes, contentType) {
+        const { error } = await sb.storage.from("hub-photos").upload(path, bytes, { contentType, upsert: true });
+        if (error) throw error;
+        return `private:${path}`;
+      },
+      async signed(paths) {
+        if (!paths.length) return {};
+        const { data, error } = await sb.storage.from("hub-photos").createSignedUrls(paths, 60 * 60 * 6);
+        if (error) throw error;
+        return Object.fromEntries(data.filter((d) => d.signedUrl).map((d) => [d.path, d.signedUrl]));
+      },
+      async removePrivate(paths) { if (paths.length) await sb.storage.from("hub-photos").remove(paths); },
     },
   };
 }

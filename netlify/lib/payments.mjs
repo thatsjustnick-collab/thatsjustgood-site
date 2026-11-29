@@ -34,6 +34,35 @@ export async function createCheckout({ kind, amountCents, name, description, ema
   return { id: session.id, url: session.url };
 }
 
+/** Subscription page (My Impact Hub Pro). interval: "month" | "year". Returns { id, url }. */
+export async function createCheckoutSubscription({ email, amountCents, interval, name, metadata, successPath, cancelPath }) {
+  const s = await stripe();
+  if (!s) {
+    const id = "cs_dev_" + Math.random().toString(36).slice(2, 10);
+    const q = new URLSearchParams({ session: id, ...metadata, amount: String(amountCents), next: successPath });
+    return { id, url: `${SITE()}/api/dev/checkout-complete?${q}` };
+  }
+  const session = await s.checkout.sessions.create({
+    mode: "subscription",
+    customer_email: email || undefined,
+    line_items: [{ quantity: 1, price_data: { currency: "usd", unit_amount: amountCents, recurring: { interval }, product_data: { name } } }],
+    metadata, subscription_data: { metadata },
+    allow_promotion_codes: true,
+    success_url: `${abs(successPath)}${successPath.includes("?") ? "&" : "?"}paid=1`,
+    cancel_url: abs(cancelPath),
+  });
+  return { id: session.id, url: session.url };
+}
+const abs = (p) => (/^https?:/.test(p) ? p : `${SITE()}${p}`);
+
+/** Stripe's page where a customer can change or cancel their subscription. */
+export async function billingPortal(customerId, returnPath) {
+  const s = await stripe();
+  if (!s) return { url: abs(returnPath) };
+  const session = await s.billingPortal.sessions.create({ customer: customerId, return_url: abs(returnPath) });
+  return { url: session.url };
+}
+
 /** Email the client an invoice for the remaining balance, due on dueDate (YYYY-MM-DD). Returns { id, url, customerId }. */
 export async function sendBalanceInvoice({ booking, amountCents, dueDate }) {
   const s = await stripe();
