@@ -196,10 +196,10 @@ async function homeView() {
     <div class="row between"><h1>Hi ${first}</h1><a class="btn" href="${href("/log")}">Log impact</a></div>
     ${h.teen && h.teen.parent_status !== "approved" ? `<div class="alert" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between"><span>${h.teen.parent_status === "revoked" ? "Your parent removed their approval. Your account stays private." : `We sent your parent (${esc(h.teen.parent_email)}) a link to approve your account. Until then, your name stays off group leaderboards.`}</span><button class="btn ghost small" type="button" id="re-parent">Send it again</button></div>` : ""}
     <a class="card points-card" href="${href("/points")}">
-      <div class="row between"><span class="pill sun">${esc(h.points.level.name)}</span><span class="meta">${h.points.level.next ? `${esc(h.points.level.to_next)} points to ${esc(h.points.level.next)}` : "Top level"}</span></div>
-      <div class="row between" style="align-items:flex-end"><b class="points-big">${esc(h.points.total.toLocaleString())}</b><span>Good Points</span></div>
-      <div class="bar"><i style="width:${pct(h.points.level.progress, 1)}%"></i></div>
-      ${h.points.waiting_to_double ? `<span class="meta">Get your activity confirmed to earn ${esc(h.points.waiting_to_double)} more points.</span>` : ""}
+      <div class="row between"><span class="pill sun">${esc(h.points.status.name)} status</span><span class="meta">${esc(h.points.lifetime.points.toLocaleString())} lifetime points</span></div>
+      <div class="row between" style="align-items:flex-end"><b class="points-big">${esc(h.points.year.points.toLocaleString())}</b><span>${h.points.year.year} status points</span></div>
+      <div class="bar"><i style="width:${pct(h.points.year.next?.progress ?? 1, 1)}%"></i></div>
+      <span class="meta">${h.points.year.next ? `${esc(h.points.year.next.needed.toLocaleString())} more this year for ${esc(h.points.year.next.name)}` : "Top status for the year"}${h.points.waiting_to_double ? ` · ${esc(h.points.waiting_to_double)} more points waiting on confirmation` : ""}</span>
     </a>
     <div class="kpis">
       <div class="kpi"><b>${esc(h.totals.verified)}</b><span>confirmed hours</span></div>
@@ -556,6 +556,7 @@ async function unwrappedView(year) {
       ${u.acts || u.commitments ? `<section class="story-card sun"><span class="story-kicker">Beyond the hours</span>${u.acts ? `<b class="story-big">${u.acts}</b><h2>${u.acts === 1 ? "act" : "acts"} of good</h2>` : ""}${u.commitment_days ? `<p class="story-mid"><b>${u.commitment_days}</b> days of ongoing commitment, like fostering and mentoring.</p>` : ""}</section>` : ""}
       <section class="story-card navy"><span class="story-kicker">Where you showed up</span>${u.organizations ? `<b class="story-big">${u.organizations}</b><h2>${u.organizations === 1 ? "organization" : "organizations"} helped</h2>` : ""}${bm ? `<p class="story-mid">Your busiest month was <b>${esc(monthName(bm.month).split(" ")[0])}</b>, with ${bm.activities} ${bm.activities === 1 ? "activity" : "activities"}.</p>` : ""}${u.first ? `<p>It started with “${esc(u.first.activity)}” on ${esc(dateNice(u.first.date))}.</p>` : ""}</section>
       ${u.projects_completed.length || u.skills.length ? `<section class="story-card sky"><span class="story-kicker">Skills for good</span>${u.projects_completed.length ? `<b class="story-big">${u.projects_completed.length}</b><h2>${u.projects_completed.length === 1 ? "project" : "projects"} delivered</h2><ul class="story-list">${u.projects_completed.slice(0, 4).map((p) => `<li><span>${esc(p.title)}</span><b>${esc(p.skill)}</b></li>`).join("")}</ul>` : `<h2>You put your skills to work</h2>`}${u.skills.length ? `<p>Skills you shared: ${esc(u.skills.join(", "))}.</p>` : ""}</section>` : ""}
+      ${u.points ? `<section class="story-card sun"><span class="story-kicker">Good Points</span><b class="story-big">${esc(u.points.year.toLocaleString())}</b><h2>points this year</h2><p class="story-mid">You earned <b>${esc(u.points.status)}</b> status${u.points.status !== "Spark" ? `, good through the end of ${u.year + 1}` : ""}.</p><p>${esc(u.points.lifetime.toLocaleString())} lifetime points and counting.</p></section>` : ""}
       ${u.badges.length ? `<section class="story-card coral"><span class="story-kicker">New this year</span><b class="story-big">${u.badges.length}</b><h2>${u.badges.length === 1 ? "badge" : "badges"} earned</h2><div class="story-badges">${u.badges.slice(0, 8).map((b) => `<span class="story-badge">${esc(b.name)}</span>`).join("")}</div></section>` : ""}
       ${u.photos.length ? `<section class="story-card paper wide"><span class="story-kicker">Your year in pictures</span><div class="story-photos">${u.photos.map((p) => `<img src="${esc(p.url)}" alt="${esc(p.activity)}" loading="lazy">`).join("")}</div></section>` : ""}
       <section class="story-card navy wide"><span class="story-kicker">Share your year</span><h2>Do good together. See it add up.</h2><p>Save your story image for Instagram or LinkedIn, or share it with friends.</p>
@@ -830,30 +831,47 @@ async function confirmView(tok) {
 
 /* ---------------- Good Points ---------------- */
 const rewardsTabs = (cur) => `<div class="row between"><h1>Rewards</h1></div><nav class="subtabs" aria-label="Rewards">${[["/points", "Good Points"], ["/badges", "Badges"]].map(([p, l]) => `<a href="${href(p)}" ${p === cur ? 'aria-current="page"' : ""}>${l}</a>`).join("")}</nav>`;
+const thruText = (d) => (d ? `through ${dateNice(d)}` : "for life");
 async function pointsView() {
   const r = await api("/api/hub/points");
-  const c = r.challenge;
+  const c = r.challenge, y = r.year, L = r.lifetime;
   app.innerHTML = `<div class="stack-lg">
     ${rewardsTabs("/points")}
+    <div class="status-hero">
+      <div class="status-main">
+        <span class="story-kicker">Your status</span>
+        <b class="status-name">${esc(r.status.name)}</b>
+        <span>${r.status.name === "Spark" ? `Everyone starts here. Earn ${esc((y.next?.needed ?? 0).toLocaleString())} more status points this year for Shine.` : `${esc(r.status.why)}, good ${esc(thruText(r.status.valid_through))} · ${Math.round(r.status.bonus * 100)}% bonus points`}</span>
+      </div>
+      <div class="status-ladder" aria-label="Status levels">${r.statuses.map((t) => `<div class="${t.name === r.status.name ? "on" : ""}"><b>${esc(t.name)}</b><span>${t.min ? esc(t.min.toLocaleString()) + " pts" : "Start"}</span></div>`).join("")}</div>
+    </div>
     <div class="grid2">
       <div class="stack">
         <div class="card points-card">
-          <div class="row between"><span class="pill sun">${esc(r.level.name)}</span><span class="meta">${r.level.next ? `${esc(r.level.to_next.toLocaleString())} points to ${esc(r.level.next)}` : "You reached the top level"}</span></div>
-          <div class="row between" style="align-items:flex-end"><b class="points-big">${esc(r.total.toLocaleString())}</b><span>Good Points</span></div>
-          <div class="bar"><i style="width:${pct(r.level.progress, 1)}%"></i></div>
-          <div class="row" style="gap:8px">${r.levels.map((l) => `<span class="pill ${l.name === r.level.name ? "sun" : ""}">${esc(l.name)} · ${esc(l.min.toLocaleString())}</span>`).join("")}</div>
+          <div class="row between"><h2>${y.year} status points</h2><span class="pill">Starts over ${esc(dateNice(y.resets_on))}</span></div>
+          <div class="row between" style="align-items:flex-end"><b class="points-big">${esc(y.points.toLocaleString())}</b><span>${y.next ? `${esc(y.next.needed.toLocaleString())} to ${esc(y.next.name)}` : "Top status reached"}</span></div>
+          <div class="bar"><i style="width:${pct(y.next?.progress ?? 1, 1)}%"></i></div>
+          <p class="meta" style="margin:0">Status you earn this year lasts through the end of next year.</p>
         </div>
-        ${r.waiting_to_double ? `<div class="alert">You have <b>${esc(r.waiting_to_double)}</b> more points waiting. Self-reported activity earns half points until someone confirms it. <a href="${href("/hours")}">See what's waiting</a></div>` : ""}
+        <div class="card points-card">
+          <div class="row between"><h2>Lifetime points</h2>${L.level ? `<span class="pill sun">${esc(L.level)}</span>` : ""}</div>
+          <div class="row between" style="align-items:flex-end"><b class="points-big">${esc(L.points.toLocaleString())}</b><span>${L.next ? `${esc(L.next.needed.toLocaleString())} to ${esc(L.next.name)}` : "Highest lifetime level"}</span></div>
+          <div class="bar"><i style="width:${pct(L.next?.progress ?? 1, 1)}%"></i></div>
+          <p class="meta" style="margin:0">Lifetime points never reset. ${r.lifetime_levels.map((l) => `${esc(l.name)} at ${esc(l.min.toLocaleString())}`).join(", ")} keeps that status for life.</p>
+        </div>
+        ${r.waiting_to_double ? `<div class="alert">You have <b>${esc(r.waiting_to_double)}</b> more points waiting. Self-reported activity earns half until someone confirms it. <a href="${href("/hours")}">See what's waiting</a></div>` : ""}
         <div class="card challenge-card"><span class="pill">This month's challenge</span><h2>${esc(c.title)}</h2><p class="muted" style="margin:0">${esc(c.how)}. Finish with confirmed activity for 100 bonus points.</p>
           <div class="bar"><i style="width:${pct(c.done, c.goal)}%"></i></div><span class="meta">${Math.min(c.done, c.goal)} of ${c.goal} logged, ${Math.min(c.confirmed, c.goal)} confirmed${c.complete ? " · Complete!" : ""}</span></div>
-        <div class="card"><h2>Where your points came from</h2><div class="list">
-          ${[["Activity", r.breakdown.activity], ["Badges", r.breakdown.badges], ["Skills projects", r.breakdown.projects], ["Monthly streaks", r.breakdown.streaks], ["Challenges", r.breakdown.challenges]].map(([l, n]) => `<div><span>${l}</span><b>${esc(n.toLocaleString())}</b></div>`).join("")}
+        <div class="card"><h2>Where this year's points came from</h2><div class="list">
+          ${[["Activity", y.breakdown.activity], ["Status bonus", y.breakdown.status_bonus], ["Badges", y.breakdown.badges], ["Skills projects", y.breakdown.projects], ["Monthly streaks", y.breakdown.streaks], ["Challenges", y.breakdown.challenges]].map(([l, n]) => `<div><span>${l}</span><b>${esc(n.toLocaleString())}</b></div>`).join("")}
         </div>${r.streak_months >= 2 ? `<p class="meta">You're on a ${r.streak_months}-month streak.</p>` : ""}</div>
-        <div class="card"><h2>Recent points</h2>${r.recent.length ? `<div class="list">${r.recent.map((x) => `<div><span>${esc(x.activity)}<br><span class="meta">${esc(dateNice(x.date))}${x.confirmed ? "" : " · half points until confirmed"}</span></span><b>+${esc(x.points)}</b></div>`).join("")}</div>` : `<p class="muted">Log your first activity to start earning.</p>`}</div>
+        <div class="card"><h2>Recent points</h2>${r.recent.length ? `<div class="list">${r.recent.map((x) => `<div><span>${esc(x.activity)}<br><span class="meta">${esc(dateNice(x.date))}${x.confirmed ? "" : " · half points until confirmed"}${x.bonus ? ` · includes +${esc(x.bonus)} status bonus` : ""}</span></span><b>+${esc(x.points)}</b></div>`).join("")}</div>` : `<p class="muted">Log your first activity this year to start earning.</p>`}</div>
       </div>
       <div class="stack">
+        <div class="card"><h2>Status benefits</h2><div class="stack" style="gap:12px">${r.statuses.map((t) => `<div class="perk ${t.name === r.status.name ? "on" : ""}"><div class="row between"><b>${esc(t.name)}</b><span class="meta">${t.min ? esc(t.min.toLocaleString()) + " points a year" : "Everyone"}</span></div><ul>${t.perks.map((p) => `<li>${esc(p)}</li>`).join("")}</ul></div>`).join("")}</div><p class="meta">Event perks start when status launches with our events calendar.</p></div>
         <div class="card"><h2>How to earn</h2><div class="list">${r.rules.map(([l, n]) => `<div><span>${esc(l)}</span><b>+${n}</b></div>`).join("")}</div><p class="meta">Self-reported activity earns half until it's confirmed. Points can't be bought, and Pro doesn't earn extra.</p></div>
-        <div class="card unwrap-teaser" style="cursor:default"><span class="pill sun">Coming soon</span><h2>Trade points for rewards</h2><p>Perks, merch and experiences from That's Just Good partners, plus VIP spots at our events.</p></div>
+        ${r.history.length > 1 ? `<div class="card"><h2>Past years</h2><div class="list">${r.history.map((h) => `<div><span>${h.year}</span><span>${esc(h.points.toLocaleString())} pts · <b>${esc(h.status)}</b></span></div>`).join("")}</div></div>` : ""}
+        <div class="card unwrap-teaser" style="cursor:default"><span class="pill sun">Coming soon</span><h2>Partner rewards</h2><p>Discounts and perks from partners, unlocked by your status.</p></div>
       </div>
     </div>
   </div>`;
@@ -919,7 +937,7 @@ async function parentView(tok) {
     <div class="card"><h2>${r.status === "approved" ? "You approved this account" : r.status === "revoked" ? "You removed your approval" : `Approve ${first}'s account`}</h2>
       <p class="muted" style="margin:0">Teen accounts are private by default. Approving lets ${first} show as "${esc(r.name.split(" ")[0])} ${esc((r.name.split(" ").at(-1) || "")[0] || "")}." on their group's monthly leaderboard. Photos stay visible only to ${first}, you and their group leaders.</p>
       <div class="row" style="gap:8px">${r.status === "approved" ? `<button class="btn ghost small" type="button" data-pa="revoke">Remove approval</button>` : `<button class="btn" type="button" data-pa="approve">Approve</button>`}</div></div>
-    <div class="kpis"><div class="kpi"><b>${esc(r.totals.verified)}</b><span>confirmed hours</span></div><div class="kpi"><b>${esc(r.totals.all)}</b><span>hours logged</span></div><div class="kpi"><b>${esc(r.totals.acts)}</b><span>acts of good and commitments</span></div><div class="kpi"><b>${esc(r.points.toLocaleString())}</b><span>Good Points</span></div></div>
+    <div class="kpis"><div class="kpi"><b>${esc(r.totals.verified)}</b><span>confirmed hours</span></div><div class="kpi"><b>${esc(r.totals.all)}</b><span>hours logged</span></div><div class="kpi"><b>${esc(r.totals.acts)}</b><span>acts of good and commitments</span></div><div class="kpi"><b>${esc(r.points_status)}</b><span>status, ${esc(r.points.toLocaleString())} lifetime points</span></div></div>
     ${r.groups.length ? `<p><b>Groups:</b> ${esc(r.groups.join(", "))}</p>` : ""}
     <div class="card"><h2>Activity</h2>${r.entries.length ? `<div class="list">${r.entries.map((e) => entryRow(e)).join("")}</div>` : `<p class="muted">Nothing logged yet.</p>`}</div>
     ${r.can_upgrade ? `<div class="card"><h2>Pro for ${first}</h2><p class="muted" style="margin:0">Verified transcripts with a check code and a service resume for college and scholarship applications. $5 a month or $48 a year. Cancel any time.</p><div class="row" style="gap:8px"><button class="btn" type="button" data-pro="year">$48 a year</button><button class="btn ghost" type="button" data-pro="month">$5 a month</button></div></div>` : r.pro ? `<p class="muted">${first} has Pro.</p>` : ""}

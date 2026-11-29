@@ -316,14 +316,48 @@ test("Pro plan and Good Points", async () => {
   // Points: self-reported earns half, confirmed earns full
   const s1 = (await call("POST", "/api/hub/entries", { activity: "Park cleanup", org_name: "City Parks", date: day(2), hours: 2, supervisor_email: "park@city.gov", honor: true }, "lee@example.com")).data.entry;
   let pts = (await call("GET", "/api/hub/points", null, "lee@example.com")).data;
-  assert.equal(pts.breakdown.activity, 10);
+  assert.equal(pts.year.breakdown.activity, 10);
   assert.equal(pts.waiting_to_double, 10);
   await call("POST", `/api/hub/confirm/${s1.verify_token}`, { decision: "confirm" });
   pts = (await call("GET", "/api/hub/points", null, "lee@example.com")).data;
-  assert.equal(pts.breakdown.activity, 20);
-  assert.ok(pts.breakdown.badges >= 50, "badge bonus");
-  assert.equal(pts.level.name, "Spark");
+  assert.equal(pts.year.breakdown.activity, 20);
+  assert.ok(pts.year.breakdown.badges >= 50, "badge bonus");
+  assert.equal(pts.status.name, "Spark");
+  assert.equal(pts.lifetime.points, pts.year.points);
   assert.ok(pts.challenge.title);
   const r = (await call("GET", "/api/hub/resume", null, "lee@example.com")).data;
   assert.equal(r.organizations[0].org_name, "City Parks");
+});
+
+test("Good Points work like an airline: yearly status resets, carries into next year, lifetime never resets", async () => {
+  const { pointsFor } = await import("../netlify/lib/points.mjs");
+  const e = (date, hours, extra = {}) => ({ id: date + hours, date, hours, kind: "hours", status: "verified", activity: "Shift", ...extra });
+  // 2025: 60 confirmed hours = 600 points of activity, enough for Shine (500)
+  const y2025 = Array.from({ length: 6 }, (_, i) => e(`2025-0${i + 1}-10`, 10));
+  let p = pointsFor(y2025, [], { today: "2025-12-15" });
+  assert.equal(p.year.earned, "Shine");
+  assert.equal(p.status.name, "Shine");
+  assert.equal(p.status.valid_through, "2026-12-31", "status earned this year lasts through next year");
+  // Jan 2026: the yearly count starts over, but Shine carries for the year, with its 10% bonus
+  const jan = [...y2025, e("2026-01-05", 2)];
+  p = pointsFor(jan, [], { today: "2026-01-20" });
+  assert.equal(p.year.points < 100, true, "yearly points reset");
+  assert.equal(p.year.breakdown.status_bonus, 2, "10% bonus on 20 points");
+  assert.equal(p.status.name, "Shine");
+  assert.equal(p.status.valid_through, "2026-12-31");
+  assert.ok(p.lifetime.points > 600, "lifetime keeps everything");
+  // Jan 2028 with nothing in 2027: status falls back to Spark, lifetime stays
+  p = pointsFor(jan, [], { today: "2028-01-10" });
+  assert.equal(p.status.name, "Spark");
+  assert.ok(p.lifetime.points > 600);
+  assert.deepEqual(p.history.map((h) => h.year), [2028, 2027, 2026, 2025]);
+  // Lifetime Shine (10,000) locks in Shine forever
+  const big = Array.from({ length: 50 }, (_, i) => e(`2020-${String((i % 12) + 1).padStart(2, "0")}-${String((i % 27) + 1).padStart(2, "0")}`, 24));
+  p = pointsFor(big, [], { today: "2030-06-01" });
+  assert.equal(p.lifetime.level, "Lifetime Shine");
+  assert.equal(p.status.name, "Shine");
+  assert.equal(p.status.valid_through, null, "lifetime status never expires");
+  // Self-reported earns half
+  p = pointsFor([e("2026-03-01", 2, { status: "unverified" })], [], { today: "2026-03-02" });
+  assert.equal(p.year.breakdown.activity, 10);
 });

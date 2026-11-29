@@ -6,7 +6,7 @@ import { getStore, isConfigured } from "./store.mjs";
 import { table } from "./hubdata.mjs";
 import { personalBadges, groupBadges, isVerified, HUB_CAUSES, HUB_IDEAS, HUB_SKILLS, ENTRY_KINDS, entryAmount, commitmentDays } from "./badges.mjs";
 import { layout, detailRows, sendEmail } from "./notify.mjs";
-import { pointsFor, monthPoints, POINT_RULES, LEVELS, SELF_REPORTED_SHARE, challengeFor } from "./points.mjs";
+import { pointsFor, monthPoints, POINT_RULES, STATUS, LIFETIME, SELF_REPORTED_SHARE, challengeFor } from "./points.mjs";
 import { createCheckoutSubscription, billingPortal, paymentsLive } from "./payments.mjs";
 import { json, fail, SITE, token, code, esc, isEmail } from "./util.mjs";
 
@@ -159,7 +159,7 @@ export async function parentView(tok) {
   for (const m of await (await table("hub_members")).list({ eq: { profile_id: p.id, status: "active" } })) { const g = await (await table("hub_groups")).get(m.group_id); if (g) groups.push(g.name); }
   return {
     name: p.name, status: p.parent_status, pro: (await proAccess(p)).ok, can_upgrade: !(await proAccess(p)).ok,
-    totals: totalsFor(entries), points: pointsFor(entries, projects).total, groups,
+    totals: totalsFor(entries), points: pointsFor(entries, projects).lifetime.points, points_status: pointsFor(entries, projects).status.name, groups,
     entries: entries.slice(0, 50).map(shape),
   };
 }
@@ -579,6 +579,7 @@ export async function unwrapped(profile, year) {
     projects_completed: completed.map((p) => ({ title: p.title, skill: p.skill, org_name: p.org_name })),
     skills: [...new Set([...completed, ...projects.filter((p) => dated.some((e) => e.project_id === p.id))].map((p) => p.skill))],
     badges: newBadges.map(({ code: c, label, name, tier }) => ({ code: c, label, name, tier })),
+    points: (() => { const h = pointsFor(all, projects, { today: y === thisYear ? today() : `${y}-12-31` }); return { year: h.year.points, status: h.year.earned, lifetime: h.lifetime.points }; })(),
     photos,
   };
 }
@@ -907,7 +908,7 @@ export function registerHubRoutes(on, admin) {
   member("GET", "/api/hub/points", async (req, p, { profile }) => {
     const entries = await (await table("hub_entries")).list({ eq: { profile_id: profile.id } });
     const projects = await (await table("hub_projects")).list({ eq: { profile_id: profile.id } });
-    return json({ ...pointsFor(entries, projects), rules: POINT_RULES, levels: LEVELS, self_share: SELF_REPORTED_SHARE });
+    return json({ ...pointsFor(entries, projects), rules: POINT_RULES, statuses: STATUS, lifetime_levels: LIFETIME, self_share: SELF_REPORTED_SHARE });
   });
   member("GET", "/api/hub/pro", async (req, p, { profile }) => json({ access: await proAccess(profile), teen: isMinor(profile), live: paymentsLive(), prices: PRO, has_billing: Boolean(profile.stripe_customer_id) }));
   member("POST", "/api/hub/pro/checkout", async (req, p, { profile }) => json(await proCheckout(profile, (await body(req)).interval)));

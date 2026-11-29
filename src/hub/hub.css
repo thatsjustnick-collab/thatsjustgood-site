@@ -170,3 +170,18 @@ a.points-card:hover { border-color: var(--ink); }
 .resume-item { display: grid; gap: 2px; padding-bottom: 12px; border-bottom: 1px solid #DCE6EF; }
 .resume-item ul { margin: 6px 0 0; padding-left: 20px; }
 .transcript-doc h3 { margin: 6px 0 0; }
+
+/* ---------- Airline-style status ---------- */
+.status-hero { background: #13294B; color: #FFFFFF; border-radius: 24px; padding: clamp(22px, 4vw, 34px); display: grid; gap: 22px; }
+.status-main { display: grid; gap: 6px; }
+.status-main span { color: #D6E2EE; }
+.status-name { font-family: var(--font-display); font-weight: 800; font-size: clamp(2.6rem, 8vw, 4rem); line-height: 1; color: #FFC83D; }
+.status-ladder { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.status-ladder div { border: 2px solid rgba(255, 255, 255, 0.25); border-radius: 14px; padding: 10px 12px; display: grid; gap: 2px; }
+.status-ladder div span { font-size: .85rem; color: #D6E2EE; }
+.status-ladder div.on { background: #FFC83D; border-color: #FFC83D; color: #13294B; }
+.status-ladder div.on span { color: #13294B; }
+@media (max-width: 520px) { .status-ladder { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.perk { border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; display: grid; gap: 4px; }
+.perk.on { border: 2px solid var(--ink); background: color-mix(in srgb, var(--sun) 18%, var(--surface)); }
+.perk ul { margin: 0; padding-left: 18px; }

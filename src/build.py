@@ -266,7 +266,7 @@ def llms_txt():
         "together to do good through three pillars: Events, Technology and Media.", "",
         "- Events: free community pop-up volunteer events, private team building impact events for companies, "
         "Nico Makes A Difference reading visits for schools and kids, and Impact Partners programs for companies.",
-        "- Technology: My Impact Hub, a platform for tracking volunteer hours, acts of good like fostering or rescuing a pet, skills-based projects, a photo memory book, Good Points rewards with levels and monthly challenges, goals, awards and badges for "
+        "- Technology: My Impact Hub, a platform for tracking volunteer hours, acts of good like fostering or rescuing a pet, skills-based projects, a photo memory book, Good Points rewards with yearly status that resets each January, lifetime levels and monthly challenges, goals, awards and badges for "
         "students, groups and companies, with verified transcripts and an annual Impact Unwrapped recap. Free for individuals.",
         "- Media: the That's Just Good Podcast hosted by Nick Marino Jr., and the Nico Makes A Difference children's book series.",
         "",
