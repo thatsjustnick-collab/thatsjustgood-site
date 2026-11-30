@@ -8,6 +8,7 @@ import { personalBadges, groupBadges, isVerified, HUB_CAUSES, HUB_IDEAS, HUB_SKI
 import { layout, detailRows, sendEmail } from "./notify.mjs";
 import { pointsFor, monthPoints, POINT_RULES, STATUS, LIFETIME, SELF_REPORTED_SHARE, challengeFor } from "./points.mjs";
 import { createCheckoutSubscription, billingPortal, paymentsLive } from "./payments.mjs";
+import { learnHome, storyFor, finishStory, saveReflection, moduleFor, gradeModule, groupTraining, learningBadges, MODULE_IDS } from "./learn.mjs";
 import { json, fail, SITE, token, code, esc, isEmail } from "./util.mjs";
 
 /* ---------------- Basics ---------------- */
@@ -215,6 +216,7 @@ export async function updateGroup(group, f) {
   for (const k of ["goal_hours", "per_member_hours"]) if (k in f) patch[k] = f[k] === "" || f[k] == null ? null : num(f[k]);
   if ("goal_label" in f) patch.goal_label = clean(f.goal_label, 80) || null;
   if ("goal_ends" in f) patch.goal_ends = f.goal_ends || null;
+  if ("required_training" in f) patch.required_training = (Array.isArray(f.required_training) ? f.required_training : []).filter((x) => MODULE_IDS.includes(x));
   if ("kind" in f) patch.kind = f.kind;
   if ("email_domain" in f) {
     const d = clean(f.email_domain, 120).toLowerCase().replace(/^@/, "");
@@ -686,7 +688,9 @@ export async function home(profile) {
   const E = await table("hub_entries"), M = await table("hub_members"), G = await table("hub_groups");
   const entries = await E.list({ eq: { profile_id: profile.id }, order: "date", desc: true });
   const projects = await (await table("hub_projects")).list({ eq: { profile_id: profile.id }, order: "start_date", desc: true });
-  const b = personalBadges(entries, projects);
+  const b0 = personalBadges(entries, projects);
+  const learnBadges = learningBadges(await (await table("hub_learning")).list({ eq: { profile_id: profile.id } }));
+  const b = { badges: [...b0.badges, ...learnBadges], earnedCount: b0.earnedCount + learnBadges.filter((x) => x.earned).length };
   const groups = [];
   for (const m of await M.list({ eq: { profile_id: profile.id, status: "active" } })) {
     const g = await G.get(m.group_id);
@@ -694,7 +698,7 @@ export async function home(profile) {
     const mine = entries.filter((e) => e.group_id === g.id && e.approval === "approved");
     const groupApproved = (await E.list({ eq: { group_id: g.id, approval: "approved" } }));
     const queue = m.role === "leader" ? (await E.list({ eq: { group_id: g.id, approval: null } })).filter((e) => e.status !== "declined").length : 0;
-    groups.push({ id: g.id, name: g.name, kind: g.kind, role: m.role, goal_hours: g.goal_hours, goal_label: g.goal_label, group_hours: sum(groupApproved), my_hours: sum(mine), per_member_hours: g.per_member_hours, to_review: queue });
+    groups.push({ id: g.id, name: g.name, kind: g.kind, role: m.role, required_training: g.required_training || [], goal_hours: g.goal_hours, goal_label: g.goal_label, group_hours: sum(groupApproved), my_hours: sum(mine), per_member_hours: g.per_member_hours, to_review: queue });
   }
   const recentActivities = [...new Map(entries.map((e) => [e.activity.toLowerCase(), { kind: e.kind || "hours", activity: e.activity, org_name: e.org_name, org_id: e.org_id, cause: e.cause, supervisor_name: e.supervisor_name, supervisor_email: e.supervisor_email, hours: e.hours, unit: e.unit, group_id: e.group_id, project_id: e.project_id }])).values()].slice(0, 6);
   return {
@@ -755,7 +759,9 @@ export async function groupView(group, member, profile) {
     out.roster = roster;
     out.queue = all.filter((e) => e.approval == null && e.status !== "declined").map((e) => ({ ...shape(e), member_name: people[e.profile_id]?.name || "Member" }));
     out.returned = all.filter((e) => e.approval === "returned").slice(0, 20).map((e) => ({ ...shape(e), member_name: people[e.profile_id]?.name || "Member" }));
+    out.training = await groupTraining(group.required_training || [], members, people);
   }
+  out.required_training = group.required_training || [];
   return out;
 }
 
@@ -917,7 +923,25 @@ export function registerHubRoutes(on, admin) {
     return json(await billingPortal(profile.stripe_customer_id, `${HUB_URL()}/pro`));
   });
   member("GET", "/api/hub/resume", async (req, p, { profile }) => json(await serviceResume(profile)));
-  member("GET", "/api/hub/badges", async (req, p, { profile }) => json(personalBadges(await (await table("hub_entries")).list({ eq: { profile_id: profile.id } }), await (await table("hub_projects")).list({ eq: { profile_id: profile.id } }))));
+  member("GET", "/api/hub/badges", async (req, p, { profile }) => {
+    const b = personalBadges(await (await table("hub_entries")).list({ eq: { profile_id: profile.id } }), await (await table("hub_projects")).list({ eq: { profile_id: profile.id } }));
+    const l = learningBadges(await (await table("hub_learning")).list({ eq: { profile_id: profile.id } }));
+    return json({ ...b, badges: [...b.badges, ...l], earnedCount: b.earnedCount + l.filter((x) => x.earned).length });
+  });
+  // Learn: Before the Line and training
+  member("GET", "/api/hub/learn", async (req, p, { profile }) => {
+    const required = [];
+    for (const m of await (await table("hub_members")).list({ eq: { profile_id: profile.id, status: "active" } })) {
+      const g = await (await table("hub_groups")).get(m.group_id);
+      if (g?.required_training?.length) required.push({ group: g.name, modules: g.required_training });
+    }
+    return json(await learnHome(profile, required));
+  });
+  member("GET", "/api/hub/learn/stories/:id", async (req, { id }) => json({ story: storyFor(id) }));
+  member("POST", "/api/hub/learn/stories/:id", async (req, { id }, { profile }) => json(await finishStory(profile, id, await body(req))));
+  member("PATCH", "/api/hub/learn/stories/:id", async (req, { id }, { profile }) => { await saveReflection(profile, id, (await body(req)).reflection); return json({ ok: true }); });
+  member("GET", "/api/hub/learn/modules/:id", async (req, { id }) => json({ module: moduleFor(id) }));
+  member("POST", "/api/hub/learn/modules/:id", async (req, { id }, { profile }) => json(await gradeModule(profile, id, (await body(req)).answers)));
   member("POST", "/api/hub/groups", async (req, p, { profile }) => json({ group: await createGroup(profile, await body(req)) }, 201));
   member("POST", "/api/hub/join/:code", async (req, { code: c }, { profile }) => {
     const g = await (await table("hub_groups")).one({ join_code: String(c).toUpperCase() });
