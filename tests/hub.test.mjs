@@ -361,3 +361,61 @@ test("Good Points work like an airline: yearly status resets, carries into next 
   p = pointsFor([e("2026-03-01", 2, { status: "unverified" })], [], { today: "2026-03-02" });
   assert.equal(p.year.breakdown.activity, 10);
 });
+
+test("bring your group or company: plan, lead, leader note, follow-ups, pipeline, won", async () => {
+  const { runLeadFollowups, recommend } = await import("../netlify/lib/sales.mjs");
+  const { table } = await import("../netlify/lib/hubdata.mjs");
+  await call("POST", "/api/hub/me", { name: "Maya Rivera", birthdate: "1990-05-01" }, "maya@example.com");
+  assert.ok((await call("GET", "/api/hub/bring")).data.audiences.company);
+  assert.equal((await call("POST", "/api/hub/bring", { audience: "school" }, "maya@example.com")).status, 400, "needs the rest");
+
+  // Plans follow size and type
+  assert.equal(recommend({ audience: "school", size: "xs", interests: ["track"] }).plan.key, "starter");
+  assert.equal(recommend({ audience: "school", size: "s", interests: ["track"] }).plan.key, "group");
+  assert.equal(recommend({ audience: "company", size: "m", interests: ["program"] }).plan.key, "business");
+  assert.ok(recommend({ audience: "company", size: "m", interests: ["program"] }).extras.some((x) => /Impact Partners/.test(x.title)));
+  assert.equal(recommend({ audience: "company", size: "xl", interests: ["track"] }).can_start_free, false);
+
+  // A member suggests it and adds their leader
+  const r = await call("POST", "/api/hub/bring", { audience: "school", size: "s", interests: ["track", "event"], role: "member", timeline: "soon", organization: "Lincoln High NHS", leader_name: "Ms. Ortiz", leader_email: "ortiz@lincoln.edu" }, "maya@example.com");
+  assert.equal(r.status, 200);
+  assert.equal(r.data.recommendation.plan.key, "group");
+  assert.equal(r.data.leader_invited, true);
+  const box = getOutbox();
+  assert.ok(box.some((m) => m.to === "maya@example.com" && /Lincoln High NHS/.test(m.subject)), "member gets their plan");
+  assert.ok(box.some((m) => m.to === "dogood@thatsjustgood.com" && /New group lead/.test(m.subject)), "team is alerted");
+  assert.ok(box.some((m) => m.to === "ortiz@lincoln.edu" && /Maya Rivera suggested/.test(m.subject)), "leader gets one note");
+
+  // Asking again updates instead of duplicating, and the leader isn't emailed twice
+  clearOutbox();
+  await call("POST", "/api/hub/bring", { audience: "school", size: "m", interests: ["track"], role: "member", timeline: "now", organization: "lincoln high nhs", leader_email: "ortiz@lincoln.edu" }, "maya@example.com");
+  let leads = (await call("GET", "/api/admin/leads", null, "admin")).data.leads.filter((l) => l.kind === "hub_group");
+  assert.equal(leads.length, 2, "one for Maya, one for her leader");
+  assert.ok(!getOutbox().some((m) => m.to === "ortiz@lincoln.edu"));
+
+  // Follow-ups: day 3 and day 10 for Maya only, never for the introduced leader
+  const L = await table("leads");
+  const maya = leads.find((l) => l.email === "maya@example.com");
+  const created = new Date(maya.created_at);
+  clearOutbox();
+  assert.equal((await runLeadFollowups(new Date(+created + 1 * 86400000), "http://x")).followups, 0);
+  assert.equal((await runLeadFollowups(new Date(+created + 3.1 * 86400000), "http://x")).followups, 1);
+  assert.equal((await runLeadFollowups(new Date(+created + 5 * 86400000), "http://x")).followups, 0);
+  assert.equal((await runLeadFollowups(new Date(+created + 10.1 * 86400000), "http://x")).followups, 1);
+  assert.equal((await runLeadFollowups(new Date(+created + 30 * 86400000), "http://x")).followups, 0, "two at most");
+  assert.ok(getOutbox().every((m) => m.to === "maya@example.com"));
+  assert.equal((await L.get(maya.id)).followups_sent, 2);
+
+  // Pipeline stages, and a paid plan marks the creator's lead won
+  assert.equal((await call("PATCH", `/api/admin/leads/${maya.id}`, { status: "meeting" }, "admin")).data.lead.status, "meeting");
+  assert.equal((await call("PATCH", `/api/admin/leads/${maya.id}`, { status: "proposal" }, "admin")).data.lead.status, "proposal");
+  const g = (await call("POST", "/api/hub/groups", { name: "Lincoln High NHS", kind: "chapter" }, "maya@example.com")).data.group;
+  await call("PATCH", `/api/admin/hub/groups/${g.id}`, { plan: "group" }, "admin");
+  assert.equal((await L.get(maya.id)).status, "won");
+});
+
+test("launch switch: config says whether the Hub is open", async () => {
+  const c = (await call("GET", "/api/config")).data;
+  assert.equal(c.hubOpen, true, "always open in local testing");
+  assert.match(c.hubUrl, /\/hub$/);
+});

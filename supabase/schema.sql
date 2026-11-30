@@ -285,16 +285,26 @@ on conflict (id) do update set public = false;
 -- Website leads: Hub waitlist, Impact Partners inquiries and contact messages.
 create table if not exists leads (
   id uuid primary key default gen_random_uuid(),
-  kind text not null check (kind in ('hub_waitlist', 'partners', 'contact')),
+  kind text not null check (kind in ('hub_waitlist', 'partners', 'contact', 'hub_group')),
   name text,
   email text not null,
   organization text,
   details jsonb not null default '{}'::jsonb,
-  status text not null default 'new' check (status in ('new', 'contacted', 'invited', 'won', 'lost')),
+  status text not null default 'new' check (status in ('new', 'contacted', 'meeting', 'proposal', 'invited', 'won', 'lost')),
   notes text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+-- Sales pipeline for "Get your group or company involved" in the Hub (safe to rerun)
+alter table leads add column if not exists profile_id uuid references hub_profiles (id) on delete set null;
+alter table leads add column if not exists followups_sent integer not null default 0;
+alter table leads add column if not exists last_followup_at timestamptz;
+alter table leads drop constraint if exists leads_kind_check;
+alter table leads add constraint leads_kind_check check (kind in ('hub_waitlist', 'partners', 'contact', 'hub_group'));
+alter table leads drop constraint if exists leads_status_check;
+alter table leads add constraint leads_status_check check (status in ('new', 'contacted', 'meeting', 'proposal', 'invited', 'won', 'lost'));
+create index if not exists leads_kind_status on leads (kind, status);
 
 alter table hub_profiles enable row level security;
 alter table hub_groups enable row level security;

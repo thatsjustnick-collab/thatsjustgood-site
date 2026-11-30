@@ -8,7 +8,7 @@ import { createCheckout, readWebhook, paymentsLive } from "../lib/payments.mjs";
 import { CHIP_IN_CENTS, money } from "../lib/pricing.mjs";
 import * as svc from "../lib/services.mjs";
 import * as mail from "../lib/emails.mjs";
-import { registerHubRoutes, activatePro, endPro } from "../lib/hub.mjs";
+import { HUB_URL, registerHubRoutes, activatePro, endPro } from "../lib/hub.mjs";
 
 const routes = [];
 const on = (method, pattern, handler) => {
@@ -21,6 +21,8 @@ const body = async (req) => { try { return await req.json(); } catch { return {}
 /* ---------------- Public ---------------- */
 on("GET", "/api/config", async () => json({
   mode: isConfigured() ? "live" : "dev", payments: paymentsLive(),
+  // The launch switch: set HUB_OPEN=true in Netlify to open sign-ups and turn every "Join the waitlist" into "Start free".
+  hubOpen: isConfigured() ? process.env.HUB_OPEN === "true" : true, hubUrl: HUB_URL(),
   supabaseUrl: process.env.SUPABASE_URL || null, supabaseAnonKey: process.env.SUPABASE_ANON_KEY || null,
 }));
 

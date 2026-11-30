@@ -74,7 +74,10 @@ function mark(tab) { $$("[data-tab]").forEach((a) => a.toggleAttribute("aria-cur
 function signinView(next) {
   chrome(false);
   const live = sb != null;
-  if (!live && !/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
+  // Before launch (HUB_OPEN not set), only people with the preview link can sign in: https://thatsjustgood.com/hub?preview=1
+  try { if (new URLSearchParams(location.search).has("preview")) localStorage.setItem("tjg-hub-preview", "1"); } catch {}
+  let preview = false; try { preview = localStorage.getItem("tjg-hub-preview") === "1"; } catch {}
+  if ((!live && !/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) || (live && cfg.hubOpen === false && !preview)) {
     app.innerHTML = `<div class="signin card"><span class="pill sky">Coming soon</span><h1>My Impact Hub is almost ready</h1><p class="muted">We're putting the finishing touches on it. Join the waitlist and we'll invite you as soon as it opens.</p><div><a class="btn" href="https://thatsjustgood.com/impact-hub#waitlist">Join the waitlist</a></div></div>`;
     return;
   }
@@ -166,6 +169,7 @@ async function render() {
     if (a === "groups" && !b) { mark("groups"); return await groupsView(); }
     if (a === "groups" && b) { mark("groups"); return await groupView(b, c || "overview"); }
     if (a === "join") { mark("groups"); return await joinView(b); }
+    if (a === "bring") { mark("bring"); return await bringView(); }
     if (a === "transcripts") { mark("transcripts"); return await transcriptsView(); }
     app.innerHTML = `<div class="card"><h1>Page not found</h1><a class="btn" href="${href("/")}">Go home</a></div>`;
   } catch (e) {
@@ -226,6 +230,7 @@ async function homeView() {
       </div>
       <div class="stack">
         <a class="card challenge-card" href="${href("/points")}"><span class="pill">This month's challenge</span><h2>${esc(h.points.challenge.title)}</h2><p class="muted" style="margin:0">${esc(h.points.challenge.how)}. Finish for 100 bonus points.</p><div class="bar"><i style="width:${pct(h.points.challenge.done, h.points.challenge.goal)}%"></i></div><span class="meta">${Math.min(h.points.challenge.done, h.points.challenge.goal)} of ${h.points.challenge.goal} logged${h.points.challenge.complete ? " · Complete!" : ""}</span></a>
+        ${bringCard("home")}
         <a class="card unwrap-teaser" href="${href("/unwrapped")}"><span class="pill sun">Impact Unwrapped</span><h2>Your ${year} in good</h2><p>Your hours, causes, badges and favorite photos from the year, ready to share.</p></a>
         <div class="card">
           <div class="row between"><h2>Skills projects</h2><a class="btn ghost small" href="${href("/projects")}">${h.projects.length ? "All projects" : "Start one"}</a></div>
@@ -630,15 +635,86 @@ async function groupsView() {
           <div class="form-row"><div class="field"><label for="cf-kind">Type</label><select id="cf-kind">${Object.entries(KINDS).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></div>
           <div class="field"><label for="cf-goal">Group hour goal <span class="muted">(optional)</span></label><input id="cf-goal" type="number" inputmode="numeric" min="1"></div></div>
           <div><button class="btn dark" type="submit">Create group</button></div><div id="cf-msg" aria-live="polite"></div></form>
+        ${bringCard("groups")}
       </div>
     </div>
   </div>`;
   $("#jf").addEventListener("submit", (e) => { e.preventDefault(); go(`/join/${$("#jf-code").value.trim().toUpperCase()}`); });
+  const q = new URLSearchParams(location.search);
+  if (q.get("name")) { $("#cf-name").value = q.get("name"); if (KINDS[q.get("kind")]) $("#cf-kind").value = q.get("kind"); $("#cf").scrollIntoView({ block: "center" }); $("#cf-name").focus(); }
   $("#cf").addEventListener("submit", async (e) => {
     e.preventDefault(); const b = e.target.querySelector("button"); busy(b, true, "Creating…");
     try { const { group } = await api("/api/hub/groups", { method: "POST", body: { name: $("#cf-name").value, kind: $("#cf-kind").value, goal_hours: $("#cf-goal").value || null } }); homeCache = null; go(`/groups/${group.id}/share`); }
     catch (err) { busy(b, false); $("#cf-msg").innerHTML = `<div class="alert error">${esc(err.message)}</div>`; }
   });
+}
+
+/* ---------------- Get your group or company involved ---------------- */
+const BRING_HELP = {
+  school: "NHS, Greek life, student clubs, scouts", company: "Your team, department or whole company", nonprofit: "Volunteers, board or staff",
+  faith: "Churches, Rotary, Junior League, neighborhoods", friends: "A family goal or a group of friends",
+};
+const bringCard = (where) => `<a class="card bring-card" href="${href("/bring")}" data-from="${where}"><span class="pill sun">Do more together</span><h2>Get your group or company involved</h2><p>Bring your school, club, team or company into the Hub. Track hours together, host a volunteer event, or run a year-round program.</p><span class="bring-go">See what fits</span></a>`;
+async function bringView() {
+  const o = await api("/api/hub/bring");
+  const opts = (name, map, type = "radio", help = {}) => Object.entries(map).map(([k, l]) => `<label class="seg-opt"><input type="${type}" name="${name}" value="${k}"><span><b>${esc(l)}</b>${help[k] ? `<small>${esc(help[k])}</small>` : ""}</span></label>`).join("");
+  app.innerHTML = `<div class="stack-lg bring">
+    <div class="stack" style="gap:8px"><h1>Get your group or company involved</h1><p class="muted" style="margin:0;max-width:62ch">Doing good is better together. Answer a few quick questions and we'll show you what fits, with prices, right away.</p></div>
+    <form id="bf" class="stack-lg" novalidate>
+      <fieldset class="seg"><legend>1. Who do you want to bring?</legend>${opts("audience", o.audiences, "radio", BRING_HELP)}</fieldset>
+      <fieldset class="seg"><legend>2. About how many people?</legend>${opts("size", o.sizes)}</fieldset>
+      <fieldset class="seg"><legend>3. What would help most? <span class="muted" style="font-weight:400">Choose any</span></legend>${opts("interests", o.interests, "checkbox")}</fieldset>
+      <div class="card stack">
+        <h2>4. A little about you</h2>
+        <div class="form-row"><div class="field"><label for="bf-org">Group or company name</label><input id="bf-org" required maxlength="160" autocomplete="organization" placeholder="Lincoln High NHS"></div>
+          <div class="field"><label for="bf-time">When would you like to start?</label><select id="bf-time" required><option value="">Choose one</option>${Object.entries(o.timelines).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("")}</select></div></div>
+        <fieldset class="seg two"><legend>Your role</legend>${opts("role", o.roles)}</fieldset>
+        <div id="bf-leader" class="form-row" hidden>
+          <div class="field"><label for="bf-ln">Leader's name <span class="muted">(optional)</span></label><input id="bf-ln" maxlength="120" autocomplete="off"></div>
+          <div class="field"><label for="bf-le">Leader's email <span class="muted">(optional)</span></label><input id="bf-le" type="email" maxlength="160" autocomplete="off" inputmode="email"><small class="muted">We'll send them one short note from you. That's it.</small></div>
+        </div>
+        <div class="form-row"><div class="field"><label for="bf-phone">Phone <span class="muted">(optional)</span></label><input id="bf-phone" type="tel" maxlength="40" autocomplete="tel"></div>
+          <div class="field"><label for="bf-msg">Anything we should know? <span class="muted">(optional)</span></label><input id="bf-msg" maxlength="1500"></div></div>
+      </div>
+      <div class="row"><button class="btn" type="submit">Show my plan</button><span class="muted" style="font-size:.92rem">We'll email you the plan too. No commitment.</span></div>
+      <div id="bf-err" aria-live="polite"></div>
+    </form>
+  </div>`;
+  const f = $("#bf");
+  f.addEventListener("change", () => { $("#bf-leader").hidden = f.querySelector('[name="role"]:checked')?.value !== "member"; });
+  f.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const val = (n) => f.querySelector(`[name="${n}"]:checked`)?.value;
+    const body = {
+      audience: val("audience"), size: val("size"), role: val("role"), timeline: $("#bf-time").value,
+      interests: [...f.querySelectorAll('[name="interests"]:checked')].map((x) => x.value),
+      organization: $("#bf-org").value, phone: $("#bf-phone").value, message: $("#bf-msg").value,
+      leader_name: $("#bf-ln").value, leader_email: $("#bf-le").value,
+    };
+    const b = f.querySelector('button[type="submit"]'); busy(b, true, "Finding your plan…");
+    try {
+      const r = await api("/api/hub/bring", { method: "POST", body });
+      bringResult(r, body);
+    } catch (err) { busy(b, false); $("#bf-err").innerHTML = `<div class="alert error">${esc(err.message)}</div>`; }
+  });
+}
+function bringResult(r, body) {
+  const { plan, extras, can_start_free } = r.recommendation;
+  const startHref = href(`/groups?name=${encodeURIComponent(body.organization)}&kind=${body.audience === "school" ? "club" : body.audience === "friends" ? "other" : body.audience}`);
+  app.innerHTML = `<div class="stack-lg bring">
+    <div class="stack" style="gap:8px"><span class="pill ok">Sent to your inbox</span><h1>Here's what fits ${esc(body.organization)}</h1>
+      <p class="muted" style="margin:0">${body.role === "leader" ? "Someone from our team will reach out within one business day." : r.leader_invited ? "We sent your leader a short note from you, and we'll follow up with you within one business day." : "We'll follow up within one business day."}</p></div>
+    <div class="card plan-card stack">
+      <span class="pill sun">Recommended for you</span>
+      <div class="row between" style="align-items:flex-end"><h2 style="margin:0">${esc(plan.name)}</h2><b class="plan-price">${esc(plan.price)}</b></div>
+      <p style="margin:0">${esc(plan.note)}</p>
+      <p class="muted" style="margin:0">${esc(plan.members_free)}</p>
+      <div class="row">${can_start_free ? `<a class="btn" href="${startHref}">${plan.key === "starter" ? "Start your free group now" : "Start free, upgrade any time"}</a>` : ""}<a class="btn ${can_start_free ? "ghost" : ""}" href="mailto:dogood@thatsjustgood.com?subject=${encodeURIComponent(`Bringing ${body.organization} to My Impact Hub`)}">Talk to our team</a></div>
+    </div>
+    ${extras.length ? `<div class="stack"><h2>Also a good fit</h2><div class="project-grid">${extras.map((x) => `<a class="card project-card stack" style="gap:8px" href="${esc(x.href)}" target="_blank" rel="noopener"><b>${esc(x.title)}</b><span class="pill">${esc(x.price)}</span><span class="muted">${esc(x.text)}</span><span class="bring-go">${esc(x.cta)}</span></a>`).join("")}</div></div>` : ""}
+    <div><a class="btn ghost small" href="${href("/")}">Back to home</a></div>
+  </div>`;
+  window.scrollTo(0, 0);
 }
 
 async function joinView(code) {

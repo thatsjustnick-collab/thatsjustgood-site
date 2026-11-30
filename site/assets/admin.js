@@ -439,8 +439,9 @@ boot();
 
 
 /* ---------------- Leads: Hub waitlist, Impact Partners inquiries, contact messages ---------------- */
-const LEAD_KIND = { hub_waitlist: "Hub waitlist", partners: "Impact Partners", contact: "Contact form" };
-const LEAD_STATUS = ["new", "contacted", "invited", "won", "lost"];
+const LEAD_KIND = { hub_group: "Group or company (from the Hub)", hub_waitlist: "Hub waitlist", partners: "Impact Partners", contact: "Contact form" };
+const LEAD_STATUS = ["new", "contacted", "meeting", "proposal", "invited", "won", "lost"];
+const STATUS_LABEL = { new: "New", contacted: "Contacted", meeting: "Meeting set", proposal: "Proposal sent", invited: "Invited", won: "Won", lost: "Lost" };
 async function leadsView() {
   view.innerHTML = `<p class="app-loading">Loading…</p>`;
   const { leads } = await api("/api/admin/leads");
@@ -448,11 +449,12 @@ async function leadsView() {
   const shown = leads.filter((l) => filter === "all" || l.kind === filter);
   const count = (k) => leads.filter((l) => l.kind === k && l.status === "new").length;
   view.innerHTML = `<div class="stack-lg">
-    <div><h1>Leads</h1><p class="muted">Everyone who filled out a form on the website. New ones are highlighted.</p></div>
-    <div class="row-actions">${[["all", "All"], ["partners", "Impact Partners"], ["hub_waitlist", "Hub waitlist"], ["contact", "Contact form"]].map(([k, l]) => `<a class="btn small ${filter === k ? "" : "ghost"}" href="#leads?kind=${k}">${l}${k !== "all" && count(k) ? ` (${count(k)} new)` : ""}</a>`).join("")}</div>
+    <div><h1>Leads</h1><p class="muted">Everyone who filled out a form on the website or asked to bring their group or company from inside the Hub. Hub group leads get automatic follow-ups on day 3 and day 10 until you move them past Contacted.</p></div>
+    ${(() => { const g = leads.filter((l) => l.kind === "hub_group"); return g.length ? `<div class="adm-grid">${["new", "contacted", "meeting", "proposal", "won"].map((st) => `<a class="kpi" href="#leads?kind=hub_group" style="text-decoration:none;color:inherit"><b>${g.filter((l) => l.status === st).length}</b><span>${STATUS_LABEL[st]}</span></a>`).join("")}</div>` : ""; })()}
+    <div class="row-actions">${[["all", "All"], ["hub_group", "Groups and companies"], ["partners", "Impact Partners"], ["hub_waitlist", "Hub waitlist"], ["contact", "Contact form"]].map(([k, l]) => `<a class="btn small ${filter === k ? "" : "ghost"}" href="#leads?kind=${k}">${l}${k !== "all" && count(k) ? ` (${count(k)} new)` : ""}</a>`).join("")}</div>
     ${shown.length ? `<div class="stack">${shown.map((l) => `<div class="card" data-lead="${l.id}">
-      <div class="row-actions" style="justify-content:space-between"><div><b>${esc(l.name || l.email)}</b>${l.organization ? ` · ${esc(l.organization)}` : ""}<br><span class="muted-s">${esc(LEAD_KIND[l.kind])} · ${esc(dateShort(l.created_at))} · <a href="mailto:${esc(l.email)}">${esc(l.email)}</a></span></div>
-        <div class="row-actions"><select class="ls" aria-label="Status">${LEAD_STATUS.map((st) => `<option value="${st}" ${st === l.status ? "selected" : ""}>${st[0].toUpperCase() + st.slice(1)}</option>`).join("")}</select>
+      <div class="row-actions" style="justify-content:space-between"><div><b>${esc(l.name || l.email)}</b>${l.organization ? ` · ${esc(l.organization)}` : ""}<br><span class="muted-s">${esc(LEAD_KIND[l.kind] || l.kind)} · ${esc(dateShort(l.created_at))}${l.kind === "hub_group" ? ` · ${l.followups_sent || 0} of 2 follow-ups sent` : ""} · <a href="mailto:${esc(l.email)}">${esc(l.email)}</a></span></div>
+        <div class="row-actions"><select class="ls" aria-label="Status">${LEAD_STATUS.filter((st) => st !== "invited" || l.kind === "hub_waitlist").map((st) => `<option value="${st}" ${st === l.status ? "selected" : ""}>${STATUS_LABEL[st]}</option>`).join("")}</select>
         ${l.kind === "hub_waitlist" && can("manage") ? `<button class="btn small" type="button" data-invite>${l.status === "invited" ? "Invite again" : "Invite to the Hub"}</button>` : ""}</div></div>
       ${Object.keys(l.details || {}).length ? `<dl class="facts">${Object.entries(l.details).map(([k, v]) => `<div><dt>${esc(k.replace(/_/g, " "))}</dt><dd class="v">${esc(v)}</dd></div>`).join("")}</dl>` : ""}
       <div class="field"><label>Notes</label><textarea class="ln" rows="2">${esc(l.notes || "")}</textarea></div>

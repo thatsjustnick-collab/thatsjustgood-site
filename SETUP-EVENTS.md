@@ -56,6 +56,7 @@ Add each at https://app.netlify.com/projects/thatsjustgoodwebsite/configuration/
 | `NOTIFY_EMAIL` | Where new booking alerts go, e.g. `dogood@thatsjustgood.com` |
 | `BREVO_LIST_ID` | Optional: Brevo list for pop-up sign-ups |
 | `BREVO_SMS_SENDER` | Later, once texting is approved |
+| `HUB_OPEN` | Leave this out until launch day. Set it to `true` to open My Impact Hub to everyone (see step 7). |
 
 Then redeploy: https://app.netlify.com/projects/thatsjustgoodwebsite/deploys, **Trigger deploy → Deploy site**.
 
@@ -73,6 +74,26 @@ Until then, the Hub also works at https://thatsjustgood.com/hub.
 
 Go to https://thatsjustgood.com/admin, enter the email from `ADMIN_EMAILS`, and click the link in your inbox.
 
+## 7. Launch My Impact Hub
+
+Before launch, the Hub is private: the website says "Join the waitlist" and the Hub's sign-in page sends people to the waitlist.
+
+1. **Test it yourself first.** Open https://thatsjustgood.com/hub?preview=1 (or https://hub.thatsjustgood.com?preview=1) and sign in.
+   The preview link only unlocks the browser you open it in, so you can share it with a few testers.
+2. **Open it to everyone.** At https://app.netlify.com/projects/thatsjustgoodwebsite/configuration/env click **Add a variable**,
+   name `HUB_OPEN`, value `true`, then redeploy at https://app.netlify.com/projects/thatsjustgoodwebsite/deploys
+   (**Trigger deploy → Deploy site**). Every "Join the waitlist" button on the site turns into "Start free" and goes straight to the Hub.
+3. **Invite the waitlist.** In the dashboard at https://thatsjustgood.com/admin#leads?kind=hub_waitlist, click **Invite to the Hub** on each person.
+
+To close sign-ups again, delete `HUB_OPEN` and redeploy.
+
+## Group and company leads from inside the Hub
+
+Members tap **Bring your group** in the Hub. They get a recommended plan with prices by email, you get an alert at `NOTIFY_EMAIL`,
+and their leader gets one short note if they added one. The lead shows up at https://thatsjustgood.com/admin#leads?kind=hub_group
+with stages New, Contacted, Meeting set, Proposal sent, Won and Lost. The Hub follows up automatically on day 3 and day 10
+while a lead is New or Contacted, and a lead is marked Won when you move that person's group to a paid plan.
+
 ## Where things live
 
 | What | Where |
@@ -85,4 +106,5 @@ Go to https://thatsjustgood.com/admin, enter the email from `ADMIN_EMAILS`, and 
 | Public pages | `src/app.js`, `src/pages/` |
 | Dashboard | `src/admin.html`, `src/admin.js` |
 | Impact Hub app | `src/hub/` (screens), `netlify/lib/hub.mjs` (server), `netlify/lib/badges.mjs` (badges) |
+| Group and company sales path, plan recommendations, follow-ups | `netlify/lib/sales.mjs` |
 | Tests | `npm test` (all flows, no outside services needed) and `node tests/dev-server.mjs 8888 --seed` for a local copy |

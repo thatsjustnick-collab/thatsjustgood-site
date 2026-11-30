@@ -9,6 +9,7 @@ import { layout, detailRows, sendEmail } from "./notify.mjs";
 import { pointsFor, monthPoints, POINT_RULES, STATUS, LIFETIME, SELF_REPORTED_SHARE, challengeFor } from "./points.mjs";
 import { createCheckoutSubscription, billingPortal, paymentsLive } from "./payments.mjs";
 import { json, fail, SITE, token, code, esc, isEmail } from "./util.mjs";
+import { bringGroup, markLeadWon, AUDIENCES, SIZES, INTERESTS, ROLES, TIMELINES, PIPELINE } from "./sales.mjs";
 
 /* ---------------- Basics ---------------- */
 export const HUB_URL = () => process.env.HUB_URL || (/localhost|127\.0\.0\.1/.test(SITE()) ? `${SITE()}/hub` : "https://hub.thatsjustgood.com");
@@ -888,6 +889,10 @@ export function registerHubRoutes(on, admin) {
   // Members
   member("GET", "/api/hub/me", async (req, p, { user, profile }) => json({ email: user.email, profile }), { needProfile: false });
   member("POST", "/api/hub/me", async (req, p, { user }) => json({ profile: await saveProfile(user, await body(req)) }), { needProfile: false });
+  // Get your group or company involved (the sales path)
+  on("GET", "/api/hub/bring", async () => json({ audiences: AUDIENCES, sizes: SIZES, interests: INTERESTS, roles: ROLES, timelines: TIMELINES }));
+  member("POST", "/api/hub/bring", async (req, p, { profile }) => json(await bringGroup(profile, await body(req), HUB_URL())));
+
   member("GET", "/api/hub/home", async (req, p, { profile }) => sjson(await home(profile)));
   member("GET", "/api/hub/entries", async (req, p, { profile }) => sjson({ entries: (await (await table("hub_entries")).list({ eq: { profile_id: profile.id }, order: "date", desc: true })).map(shape) }));
   member("PATCH", "/api/hub/entries/:id", async (req, { id }, { profile }) => sjson({ entry: shape(await finishEntry(profile, id, (await body(req)).end_date)) }));
@@ -958,7 +963,9 @@ export function registerHubRoutes(on, admin) {
   admin("PATCH", "/api/admin/hub/groups/:id", "manage", async (req, { id }) => {
     const f = await body(req);
     if (f.plan && !GROUP_PLANS[f.plan]) return fail("Choose a plan.");
-    return json({ group: await (await table("hub_groups")).update(id, { plan: f.plan }) });
+    const group = await (await table("hub_groups")).update(id, { plan: f.plan });
+    if (group && f.plan !== "starter") { const owner = await (await table("hub_profiles")).get(group.created_by); if (owner) await markLeadWon(owner.email); }
+    return json({ group });
   });
   admin("PATCH", "/api/admin/hub/people/:id", "manage", async (req, { id }) => {
     const f = await body(req);
@@ -969,7 +976,7 @@ export function registerHubRoutes(on, admin) {
   admin("PATCH", "/api/admin/leads/:id", "manage", async (req, { id }) => {
     const f = await body(req);
     const patch = {};
-    if (f.status) { if (!["new", "contacted", "invited", "won", "lost"].includes(f.status)) return fail("Choose a status."); patch.status = f.status; }
+    if (f.status) { if (![...PIPELINE, "invited"].includes(f.status)) return fail("Choose a status."); patch.status = f.status; }
     if ("notes" in f) patch.notes = clean(f.notes, 4000);
     return json({ lead: await (await table("leads")).update(id, patch) });
   });

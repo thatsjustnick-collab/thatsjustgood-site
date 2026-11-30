@@ -185,3 +185,17 @@ a.points-card:hover { border-color: var(--ink); }
 .perk { border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; display: grid; gap: 4px; }
 .perk.on { border: 2px solid var(--ink); background: color-mix(in srgb, var(--sun) 18%, var(--surface)); }
 .perk ul { margin: 0; padding-left: 18px; }
+
+/* Get your group or company involved */
+.bring-card { text-decoration: none; color: inherit; border: 2px solid var(--coral); background: color-mix(in srgb, var(--coral) 10%, var(--surface)); }
+.bring-card:hover { border-color: var(--ink); }
+.bring-card p { margin: 0; }
+.bring-go { font-weight: 700; color: var(--ink); }
+.bring-go::after { content: " →"; }
+.seg.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 640px) { .seg.two { grid-template-columns: 1fr; } }
+.plan-card { border: 2px solid var(--ink); }
+.plan-price { font-family: var(--font-display); font-size: clamp(1.2rem, 3vw, 1.6rem); }
+.bring .pill, .bring-card .pill { justify-self: start; }
+.hub-nav a { white-space: nowrap; }
+@media (max-width: 1240px) { .hub-nav a[data-tab="bring"] { display: none; } }

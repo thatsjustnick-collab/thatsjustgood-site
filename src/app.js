@@ -438,3 +438,19 @@ const pages = { event: eventPage, rsvp: rsvpPage, plan: planPage, booking: booki
 const root = document.querySelector("[data-app]");
 if (root && pages[root.dataset.app]) pages[root.dataset.app](root);
 upcomingLists();
+
+// My Impact Hub launch switch. Pages are written with "Join the waitlist". Once HUB_OPEN is on in Netlify,
+// every [data-hub-cta] becomes "Start free" and goes straight to the Hub, and waitlist-only blocks swap out.
+(async function hubLaunch() {
+  if (!document.querySelector("[data-hub-cta], [data-hub-waitlist], [data-hub-live]")) return;
+  let cfg;
+  try { cfg = await fetch("/api/config").then((r) => (r.ok ? r.json() : null)); } catch { return; }
+  if (!cfg?.hubOpen || !cfg.hubUrl) return;
+  document.querySelectorAll("[data-hub-cta]").forEach((a) => {
+    a.href = cfg.hubUrl + (a.dataset.hubPath || "");
+    a.textContent = a.dataset.hubCta || "Start free";
+  });
+  document.querySelectorAll("[data-hub-waitlist]").forEach((el) => { el.hidden = true; });
+  document.querySelectorAll("[data-hub-live]").forEach((el) => { el.hidden = false; });
+  document.documentElement.classList.add("hub-open");
+})();

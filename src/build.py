@@ -10,8 +10,8 @@ DOMAIN = "https://thatsjustgood.com"  # primary domain on Netlify; www redirects
 
 PAGES = [
     # slug, file, nav label, <title>, meta description
-    ("home", "index.html", None, "That's Just Good | Do Good Together. See It Add Up.",
-     "That's Just Good brings people together to do good: impact events for companies, schools and communities, the My Impact Hub platform, and a podcast and books in Dallas-Fort Worth."),
+    ("home", "index.html", None, "My Impact Hub by That's Just Good | Track Every Good Thing You Do",
+     "My Impact Hub is the free app for everyone who does good: log volunteer hours, acts of good like fostering, and skills projects, get them confirmed, earn Good Points and get your yearly Impact Unwrapped. Plans for schools, groups and companies."),
     ("community", "community.html", "Free Community Events", "Community Pop-Up Volunteer Events | That's Just Good",
      "Free community pop-up events where neighbors come together to help a local cause. Get pop-up alerts or bring one to your neighborhood."),
     ("team-building", "team-building.html", "Team Building", "Team Building Impact Events in DFW | That's Just Good",
@@ -20,7 +20,7 @@ PAGES = [
      "Nico Makes A Difference reading visits for schools, daycares, libraries and youth programs: a story, a conversation and a hands-on kindness activity."),
     ("partners", "partners.html", "For Companies", "Corporate Impact Partners & the Good Council | That's Just Good",
      "Join the Corporate Good Council or hire That's Just Good to design and run your company's volunteer program, from team events to company-wide Days of Service."),
-    ("impact-hub", "impact-hub.html", "Impact Hub", "My Impact Hub: Volunteer Hour Tracking for Groups, Students & Companies",
+    ("impact-hub", "impact-hub.html", "My Impact Hub", "My Impact Hub: Volunteer Hour Tracking for Groups, Students & Companies",
      "Track volunteer hours, acts of good like fostering, skills-based projects and goals for NHS chapters, clubs, Greek life, companies and students. Verified transcripts, awards, badges and an annual Impact Unwrapped. Join the waitlist."),
     ("podcast", "podcast.html", "Podcast", "That's Just Good Podcast with Nick Marino Jr.",
      "Nick Marino Jr. talks with founders, nonprofit leaders and everyday changemakers about doing good in their communities. Listen on Spotify, Apple and YouTube."),
@@ -36,9 +36,9 @@ PAGES = [
 
 # Main menu: two dropdown groups plus single links. Labels come from PAGES.
 NAV = [
-    ("Events", ["community", "team-building", "kids", "partners"]),
     ("impact-hub", None),
-    ("Media", ["podcast", "books"]),
+    ("For Groups", ["team-building", "partners"]),
+    ("Stories & Events", ["community", "kids", "podcast", "books"]),
     ("about", None),
     ("contact", None),
 ]
@@ -48,10 +48,24 @@ NAV_DESC = {
     "community": "Free volunteer events anyone can join",
     "team-building": "A volunteer event just for your team",
     "kids": "Nico story time and a kindness activity",
-    "partners": "Year-round volunteer programs",
+    "partners": "We run your year-round volunteer program",
     "podcast": "Conversations with people doing good",
     "books": "Nico Makes A Difference for kids",
 }
+# Pages that end with a "start tracking in the Hub" band. Events, the podcast and books are how people
+# find us; the Hub is where we want everyone to end up.
+HUB_BAND_PAGES = {"community", "kids", "podcast", "books", "team-building", "about"}
+HUB_BAND = '''<section class="band hub-band">
+  <div class="wrap split" style="align-items:center">
+    <div class="stack">
+      <span class="eyebrow">My Impact Hub · Free for everyone</span>
+      <h2>Every good thing you do, in one place</h2>
+      <p class="lede muted">Log volunteer hours, acts of good and skills projects, get them confirmed, and watch your impact add up with Good Points, badges and your yearly Impact Unwrapped.</p>
+    </div>
+    <div class="btn-row"><a class="btn" href="{{impact-hub}}#waitlist" data-hub-cta>Join the waitlist</a><a class="btn ghost" href="{{impact-hub}}">How it works</a></div>
+  </div>
+</section>
+'''
 
 # Pages rendered by /assets/app.js from the events API. Not indexed by search engines.
 APP_PAGES = [
@@ -105,8 +119,8 @@ def header(mode, current=None):
                 f'<div class="nav-sub" id="{gid}">{subs}</div></div>')
         else:
             cur = ' aria-current="page"' if key == current else ""
-            cls = ' class="btn"' if key == "contact" else ""
-            items.append(f'<a href="{L[key]}"{cls}{cur}>{LABEL[key]}</a>')
+            items.append(f'<a href="{L[key]}"{cur}>{LABEL[key]}</a>')
+    items.append(f'<a class="btn" href="{L["impact-hub"]}#waitlist" data-hub-cta>Join the waitlist</a>')
     return f'''<header class="site-header"><div class="wrap header-row" style="position:relative">
   <a class="wordmark" href="{L["home"]}" aria-label="That's Just Good home"><img class="logo-light" src="/images/brand/logo-horizontal.svg" alt="" width="248" height="44"><img class="logo-dark" src="/images/brand/logo-horizontal-reversed.svg" alt="" width="248" height="44"></a>
   <button class="menu-btn" type="button" aria-expanded="false" aria-controls="site-nav">Menu</button>
@@ -123,12 +137,12 @@ def footer(mode):
       <p>{TAGLINE}</p>
       <p><a href="mailto:dogood@thatsjustgood.com">dogood@thatsjustgood.com</a></p>
     </div>
-    <div><div class="footer-head">Events</div><ul>
-      <li><a href="{L["community"]}">Free Community Events</a></li><li><a href="{L["team-building"]}">Team Building</a></li>
-      <li><a href="{L["kids"]}">School Reading Visits</a></li><li><a href="{L["partners"]}">For Companies</a></li></ul></div>
-    <div><div class="footer-head">Platform &amp; Media</div><ul>
-      <li><a href="{L["impact-hub"]}">Impact Hub</a></li><li><a href="{L["podcast"]}">Podcast</a></li>
-      <li><a href="{L["books"]}">Books</a></li><li><a href="{L["about"]}">About</a></li><li><a href="{L["contact"]}">Contact</a></li></ul></div>
+    <div><div class="footer-head">My Impact Hub</div><ul>
+      <li><a href="{L["impact-hub"]}">How it works</a></li><li><a href="{L["impact-hub"]}#pricing">Plans and prices</a></li>
+      <li><a href="{L["impact-hub"]}#groups">Bring your group</a></li><li><a href="{L["team-building"]}">Team Building</a></li><li><a href="{L["partners"]}">For Companies</a></li></ul></div>
+    <div><div class="footer-head">Stories &amp; Events</div><ul>
+      <li><a href="{L["community"]}">Free Community Events</a></li><li><a href="{L["kids"]}">School Reading Visits</a></li>
+      <li><a href="{L["podcast"]}">Podcast</a></li><li><a href="{L["books"]}">Books</a></li><li><a href="{L["about"]}">About</a></li><li><a href="{L["contact"]}">Contact</a></li></ul></div>
     <div><div class="footer-head">Follow</div><ul>
       <li><a href="https://www.instagram.com/thatsjustgood" target="_blank" rel="noopener">Instagram</a></li>
       <li><a href="https://www.tiktok.com/@thatsjustnick" target="_blank" rel="noopener">TikTok</a></li>
@@ -262,13 +276,13 @@ def llms_txt():
     """A plain-language summary for AI assistants and answer engines (llmstxt.org format)."""
     lines = [
         "# That's Just Good", "",
-        f"> {TAGLINE} That's Just Good is a Dallas-Fort Worth brand founded in 2020 by Nick Marino Jr. that brings people "
-        "together to do good through three pillars: Events, Technology and Media.", "",
-        "- Events: free community pop-up volunteer events, private team building impact events for companies, "
-        "Nico Makes A Difference reading visits for schools and kids, and Impact Partners programs for companies.",
-        "- Technology: My Impact Hub, a platform for tracking volunteer hours, acts of good like fostering or rescuing a pet, skills-based projects, a photo memory book, Good Points rewards with yearly status that resets each January, lifetime levels and monthly challenges, goals, awards and badges for "
-        "students, groups and companies, with verified transcripts and an annual Impact Unwrapped recap. Free for individuals.",
-        "- Media: the That's Just Good Podcast hosted by Nick Marino Jr., and the Nico Makes A Difference children's book series.",
+        f"> {TAGLINE} That's Just Good is a Dallas-Fort Worth brand founded in 2020 by Nick Marino Jr. Its main product is "
+        "My Impact Hub, a free app for everyone who does good.", "",
+        "- My Impact Hub: track volunteer hours, acts of good like fostering or rescuing a pet, skills-based projects, a photo memory book, Good Points rewards with yearly status that resets each January, lifetime levels and monthly challenges, goals, awards and badges for "
+        "students, groups and companies, with verified transcripts and an annual Impact Unwrapped recap. Free for individuals. Members can bring their school, club, team or company into the Hub from inside the app.",
+        "- For groups and companies: My Impact Hub group and company plans, private team building impact events, and Impact Partners year-round programs.",
+        "- Stories and events that share the good: the That's Just Good Podcast hosted by Nick Marino Jr., the Nico Makes A Difference children's book series, "
+        "free community pop-up volunteer events and Nico Makes A Difference reading visits for schools.",
         "",
         "Key facts:",
         "- Team building Host Only pricing: $1,250 for 90 minutes, $1,500 for 120 minutes, $2,000 for up to 180 minutes.",
@@ -378,7 +392,7 @@ def build_site():
     shutil.copy(os.path.join(HERE, "hub", "hub.js"), os.path.join(SITE, "assets", "hub.js"))
     shutil.copy(os.path.join(HERE, "hub", "hub.css"), os.path.join(SITE, "assets", "hub.css"))
     for slug, fname, _label, title, desc in PAGES:
-        body = fill(read("pages", slug + ".html"), "site")
+        body = fill(read("pages", slug + ".html") + (HUB_BAND if slug in HUB_BAND_PAGES else ""), "site")
         url = DOMAIN + ("/" if slug == "home" else "/" + fname.replace(".html", ""))
         doc = f'''<!doctype html>
 <html lang="en" data-live>
@@ -470,7 +484,7 @@ def build_site():
 def build_preview():
     os.makedirs(PREVIEW, exist_ok=True)
     sections = "\n".join(
-        f'<div data-page="{slug}">\n{fill(read("pages", slug + ".html"), "preview")}\n</div>' for slug, *_ in PAGES if slug != "plan")
+        f'<div data-page="{slug}">\n{fill(read("pages", slug + ".html") + (HUB_BAND if slug in HUB_BAND_PAGES else ""), "preview")}\n</div>' for slug, *_ in PAGES if slug != "plan")
     doc = f'''<title>That's Just Good</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 {FONTS}
