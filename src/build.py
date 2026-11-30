@@ -208,7 +208,7 @@ def structured_data(slug, url, title, desc):
                       "description": desc, "publisher": {"@id": DOMAIN + "/#org"},
                       "featureList": ["Volunteer hour tracking", "Supervisor verification", "Verified service transcripts",
                                       "Awards and scholarship tracking", "Badges", "Impact Unwrapped annual recap",
-                                      "Group goals and approvals", "Events and QR check-in", "Company volunteer challenges", "Acts of good and ongoing commitments like fostering", "Skills-based volunteering projects", "Photo memory book", "Good Points rewards, levels and monthly challenges", "Teen accounts with parent view", "Before the Line interactive hunger experience", "Volunteer safety training with quizzes and certificates"],
+                                      "Group goals and approvals", "Events and QR check-in", "Company volunteer challenges", "Acts of good and ongoing commitments like fostering", "Skills-based volunteering projects", "Photo memory book", "Good Points rewards, levels and monthly challenges", "Teen accounts with parent view"],
                       "offers": [usd("Free", "0"), usd("Pro", "5", description="Per month, or $48 a year"),
                                  usd("Starter Group", "0"), usd("Group", "19", description="Per month"),
                                  usd("Group Plus", "49", description="Per month"), usd("Network", "99", description="Per month"),
@@ -266,7 +266,7 @@ def llms_txt():
         "together to do good through three pillars: Events, Technology and Media.", "",
         "- Events: free community pop-up volunteer events, private team building impact events for companies, "
         "Nico Makes A Difference reading visits for schools and kids, and Impact Partners programs for companies.",
-        "- Technology: My Impact Hub, a platform for tracking volunteer hours, acts of good like fostering or rescuing a pet, skills-based projects, a photo memory book, Good Points rewards with yearly status that resets each January, lifetime levels and monthly challenges, Before the Line (an interactive experience about why people face hunger), volunteer safety training, goals, awards and badges for "
+        "- Technology: My Impact Hub, a platform for tracking volunteer hours, acts of good like fostering or rescuing a pet, skills-based projects, a photo memory book, Good Points rewards with yearly status that resets each January, lifetime levels and monthly challenges, goals, awards and badges for "
         "students, groups and companies, with verified transcripts and an annual Impact Unwrapped recap. Free for individuals.",
         "- Media: the That's Just Good Podcast hosted by Nick Marino Jr., and the Nico Makes A Difference children's book series.",
         "",
@@ -377,8 +377,6 @@ def build_site():
     shutil.copy(os.path.join(HERE, "hub", "index.html"), os.path.join(SITE, "hub", "index.html"))
     shutil.copy(os.path.join(HERE, "hub", "hub.js"), os.path.join(SITE, "assets", "hub.js"))
     shutil.copy(os.path.join(HERE, "hub", "hub.css"), os.path.join(SITE, "assets", "hub.css"))
-    # Before the Line engine: one file shared by the server and the browser
-    shutil.copy(os.path.join(ROOT, "netlify", "lib", "learn-engine.mjs"), os.path.join(SITE, "assets", "learn-engine.js"))
     for slug, fname, _label, title, desc in PAGES:
         body = fill(read("pages", slug + ".html"), "site")
         url = DOMAIN + ("/" if slug == "home" else "/" + fname.replace(".html", ""))

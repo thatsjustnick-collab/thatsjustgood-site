@@ -21,7 +21,7 @@ const approvalPill = (e) => (e.approval === "approved" ? `<span class="pill ok">
 const KINDS = { club: "Club", chapter: "Chapter", school: "School", company: "Company", nonprofit: "Nonprofit", faith: "Faith group", team: "Team", other: "Other" };
 const badgeEl = (b, size = "") => `<span class="badge ${{ spark: "", shine: "shine", glow: "glow", legend: "legend", cause: "cause", streak: "streak", day: "day" }[b.tier] ?? ""}" aria-hidden="true" ${size}>${esc(b.label)}</span>`;
 
-let sb = null, token = null, cfg = null, me = null, homeCache = null, trainingCatalog = null;
+let sb = null, token = null, cfg = null, me = null, homeCache = null;
 
 /* ---------------- API ---------------- */
 async function api(path, opts = {}) {
@@ -161,9 +161,6 @@ async function render() {
     if (a === "unwrapped") { mark("hours"); return await unwrappedView(b); }
     if (a === "badges") { mark("points"); return await badgesView(); }
     if (a === "points") { mark("points"); return await pointsView(); }
-    if (a === "learn" && !b) { mark("learn"); return await learnView(); }
-    if (a === "learn" && b === "story") { mark("learn"); return await storyView(c); }
-    if (a === "learn" && b === "training") { mark("learn"); return await trainingView(c); }
     if (a === "pro") { mark("transcripts"); return await proView(); }
     if (a === "resume") { mark("transcripts"); return await resumeView(); }
     if (a === "groups" && !b) { mark("groups"); return await groupsView(); }
@@ -670,8 +667,6 @@ async function groupView(id, tab) {
       <div class="kpis"><div class="kpi"><b>${esc(v.total_hours)}</b><span>approved hours${g.goal_hours ? ` of ${esc(g.goal_hours)} goal` : ""}</span></div>${v.total_acts ? `<div class="kpi"><b>${v.total_acts}</b><span>acts of good and commitments</span></div>` : ""}<div class="kpi"><b>${v.members}</b><span>members</span></div></div>
       ${g.goal_hours ? `<div class="card"><b>${esc(g.goal_label || "Group goal")}</b><div class="bar"><i style="width:${pct(v.total_hours, g.goal_hours)}%"></i></div><span class="muted">${pct(v.total_hours, g.goal_hours)}% of ${esc(g.goal_hours)} hours${g.goal_ends ? " by " + esc(dateNice(g.goal_ends)) : ""}</span></div>` : ""}
       <div class="card"><div class="row between"><h2>This month's leaderboard</h2><span class="pill sun">${esc(v.challenge.title)}</span></div>${v.leaderboard.length ? `<ol class="list" style="padding:0;margin:0;list-style:none">${v.leaderboard.map((r, i) => `<li${r.me ? ' class="me"' : ""}><span><b>${i + 1}.</b> ${esc(r.name)}${r.me ? " (you)" : ""}</span><span>${esc(r.points.toLocaleString())} pts</span></li>`).join("")}</ol>` : `<p class="muted">Good Points from activity logged for this group show up here. Challenge: ${esc(v.challenge.how)}.</p>`}<span class="meta">Teens show as first name and last initial, and only after a parent approves.</span></div>
-      ${v.training ? `<div class="card"><div class="row between"><h2>Required training</h2><span class="pill ${v.training.complete === v.training.members.length ? "ok" : ""}">${v.training.complete} of ${v.training.members.length} finished</span></div><p class="meta" style="margin:0">${v.training.required.map((r) => esc(r.title)).join(", ")}</p><div class="list">${v.training.members.map((m) => `<div><span>${esc(m.name)}</span><span>${m.done === v.training.required.length ? `<span class="pill ok">Done</span>` : `${m.done} of ${v.training.required.length}`}</span></div>`).join("")}</div></div>`
-        : v.required_training?.length ? `<a class="card rowlink" href="${href("/learn")}"><h2>Required training</h2><p class="muted" style="margin:0">This group asks members to finish ${v.required_training.length} short ${v.required_training.length === 1 ? "training" : "trainings"}. Open Learn to start.</p></a>` : ""}
     </div><div class="stack">
       <div class="card"><h2>Group badges</h2><div class="badge-grid" style="grid-template-columns:repeat(2,minmax(0,1fr))">${v.badges.map((b) => `<div class="badge-card ${b.earned ? "" : "locked"}" style="border:0;padding:6px"><span class="badge giving" aria-hidden="true">${esc(b.label)}</span><b>${esc(b.name)}</b><small>${esc(b.how)}</small></div>`).join("")}</div></div>
       ${!lead ? `<div class="no-print"><button class="btn ghost small" id="leave" type="button">Leave group</button></div>` : ""}
@@ -753,21 +748,17 @@ async function groupView(id, tab) {
     $("#cp").addEventListener("click", async () => { try { await navigator.clipboard.writeText(g.join_url); toast("Link copied."); } catch { toast("Press and hold the link to copy it."); } });
   }
   if (tab === "settings") {
-    if (!trainingCatalog) { try { trainingCatalog = (await api("/api/hub/learn")).modules; } catch { trainingCatalog = []; } }
     box.innerHTML = `<form id="sf" class="card" style="max-width:720px">
       <div class="field"><label for="sf-name">Group name</label><input id="sf-name" name="name" value="${esc(g.name)}" required></div>
       <div class="form-row"><div class="field"><label for="sf-goal">Group hour goal</label><input id="sf-goal" name="goal_hours" type="number" min="1" value="${esc(g.goal_hours ?? "")}"></div><div class="field"><label for="sf-label">Goal name</label><input id="sf-label" name="goal_label" value="${esc(g.goal_label ?? "")}" placeholder="Fall semester"></div></div>
       <div class="form-row"><div class="field"><label for="sf-ends">Goal ends</label><input id="sf-ends" name="goal_ends" type="date" value="${esc(g.goal_ends ?? "")}"></div><div class="field"><label for="sf-per">Hours required per member</label><input id="sf-per" name="per_member_hours" type="number" min="0" step="0.5" value="${esc(g.per_member_hours ?? "")}"></div></div>
       <div class="field"><label for="sf-dom">Auto-join email domain <span class="muted">(optional)</span></label><input id="sf-dom" name="email_domain" value="${esc(g.email_domain ?? "")}" placeholder="lincolnisd.org"><span class="muted" style="font-size:.9rem">People who sign up with this school or work email join automatically.</span></div>
-      <fieldset class="stack" style="border:0;padding:0;margin:0;gap:8px"><legend style="font-weight:700;padding:0;margin-bottom:4px">Required trainings</legend><span class="muted" style="font-size:.9rem">Members see these at the top of their Learn page, and you can see who finished them.</span>
-        <div class="req-grid">${(trainingCatalog || []).map((m) => `<label class="check"><input type="checkbox" name="required_training" value="${m.id}" ${(v.required_training || []).includes(m.id) ? "checked" : ""}><span>${esc(m.title)} <span class="muted">(${m.minutes} min)</span></span></label>`).join("")}</div></fieldset>
       <div><button class="btn" type="submit">Save settings</button></div><div id="sf-msg" aria-live="polite"></div>
       <p class="muted" style="font-size:.92rem">Plan: ${esc(g.plan_label)}. To upgrade, email <a href="mailto:dogood@thatsjustgood.com?subject=Upgrade%20${encodeURIComponent(g.name)}">dogood@thatsjustgood.com</a>.</p>
     </form>`;
     $("#sf").addEventListener("submit", async (e) => {
       e.preventDefault(); const b = e.target.querySelector("button"); busy(b, true, "Saving…");
-      const fd = new FormData(e.target); const body = Object.fromEntries(fd); body.required_training = fd.getAll("required_training");
-      try { await api(`/api/hub/groups/${g.id}`, { method: "PATCH", body }); homeCache = null; toast("Saved."); groupView(g.id, "settings"); }
+      try { await api(`/api/hub/groups/${g.id}`, { method: "PATCH", body: Object.fromEntries(new FormData(e.target)) }); homeCache = null; toast("Saved."); groupView(g.id, "settings"); }
       catch (err) { busy(b, false); $("#sf-msg").innerHTML = `<div class="alert error">${esc(err.message)}</div>`; }
     });
   }
@@ -953,179 +944,6 @@ async function parentView(tok) {
   </div>`;
   $$("[data-pa]").forEach((b) => b.addEventListener("click", async () => { busy(b, true); try { await api(`/api/hub/parent/${encodeURIComponent(tok)}`, { method: "POST", body: { action: b.dataset.pa } }); parentView(tok); } catch (err) { busy(b, false); toast(err.message); } }));
   $$("[data-pro]").forEach((b) => b.addEventListener("click", async () => { busy(b, true, "One moment…"); try { location.href = (await api(`/api/hub/parent/${encodeURIComponent(tok)}/pro`, { method: "POST", body: { interval: b.dataset.pro } })).url; } catch (err) { busy(b, false); toast(err.message); } }));
-}
-
-/* ---------------- Learn: Before the Line and training ---------------- */
-const TONE = { made_it: ["Made it", "ok"], close: ["Barely made it", "warn"], hard: ["Went hungry", "hot"] };
-const money = (n) => `${n < 0 ? "-" : ""}$${Math.abs(Math.round(n)).toLocaleString("en-US")}`;
-async function learnView() {
-  const r = await api("/api/hub/learn");
-  trainingCatalog = r.modules;
-  const need = r.required.flatMap((x) => x.modules.filter((m) => !r.progress.modules[m]?.passed).map((m) => ({ id: m, group: x.group })));
-  const groups = [...new Set(r.modules.map((m) => m.group))];
-  app.innerHTML = `<div class="stack-lg">
-    <h1>Learn</h1>
-    ${need.length ? `<div class="alert"><b>Required by your group${new Set(need.map((n) => n.group)).size > 1 ? "s" : ""}:</b> ${need.map((n) => `<a href="${href("/learn/training/" + n.id)}">${esc(r.modules.find((m) => m.id === n.id)?.title || n.id)}</a>`).join(", ")}</div>` : ""}
-    <section class="btl-hero">
-      <div class="stack" style="gap:10px;max-width:62ch">
-        <span class="story-kicker">Interactive experience · about 10 minutes each</span>
-        <h2 class="btl-title">Before the Line</h2>
-        <p>Everyone in a food line has a story about the month before they got there. Live one of them: a paycheck, bills that won't wait, and choices with no good answer. Then see why it happens and what you can do.</p>
-      </div>
-      <div class="btl-grid">${r.stories.map((s) => { const p = r.progress.stories[s.id]; return `<a class="btl-card" href="${href("/learn/story/" + s.id)}">
-        <span class="btl-avatar" aria-hidden="true">${esc(s.name.replace(/^The /, "").slice(0, 1))}</span>
-        <div class="stack" style="gap:2px"><b>${esc(s.name)}</b><span>${esc(s.title)}</span></div>
-        <span class="pill ${p ? TONE[p.tone]?.[1] || "" : "sun"}">${p ? "Finished" : "Start"}</span>
-      </a>`; }).join("")}</div>
-    </section>
-    <section class="stack">
-      <div class="row between"><h2>Volunteer training</h2><span class="meta">${Object.values(r.progress.modules).filter((m) => m.passed).length} of ${r.modules.length} passed</span></div>
-      <p class="muted" style="margin:0;max-width:62ch">Short lessons with a quiz. Pass with 80% or better to earn a certificate. They don't replace a certified CPR and first aid class, and we encourage everyone to take one.</p>
-      ${groups.map((gname) => `<h3>${esc(gname)}</h3><div class="project-grid">${r.modules.filter((m) => m.group === gname).map((m) => { const p = r.progress.modules[m.id]; return `<a class="card rowlink project-card" href="${href("/learn/training/" + m.id)}">
-        <div class="row between"><span class="meta">${m.minutes} min</span>${p?.passed ? `<span class="pill ok">Passed ${Math.round(p.score * 100)}%</span>` : need.some((n) => n.id === m.id) ? `<span class="pill hot">Required</span>` : ""}</div>
-        <h2>${esc(m.title)}</h2><p class="muted" style="margin:0">${esc(m.summary)}</p></a>`; }).join("")}</div>`).join("")}
-    </section>
-    <section class="card"><h2>Learning badges</h2><div class="badge-grid">${r.badges.map((b) => `<div class="badge-card ${b.earned ? "" : "locked"}">${badgeEl(b)}<b>${esc(b.name)}</b><small>${esc(b.how)}</small></div>`).join("")}</div><p class="meta">Learning badges show on your profile. Status points come from real volunteering.</p></section>
-  </div>`;
-}
-
-/* The story player */
-async function storyView(id) {
-  const E = await import("/assets/learn-engine.js");
-  const { story } = await api(`/api/hub/learn/stories/${encodeURIComponent(id)}`);
-  let st, w, pos, picks;
-  const meters = () => `<div class="meters" aria-live="polite">
-    <div><span>Week</span><b>${Math.min(w + 1, story.weeks.length)} of ${story.weeks.length}</b></div>
-    <div><span>Money</span><b class="${st.money < 100 ? "low" : ""}">${money(st.money)}</b></div>
-    <div><span>Food at home</span><b class="${st.food < 3 ? "low" : ""}">${st.food} ${st.food === 1 ? "day" : "days"}</b></div>
-    <div><span>Stress</span><span class="stress" role="meter" aria-valuemin="0" aria-valuemax="10" aria-valuenow="${st.stress}" aria-label="Stress ${st.stress} of 10"><i style="width:${st.stress * 10}%"></i></span></div>
-  </div>`;
-  const frame = (inner) => { app.innerHTML = `<div class="story-play"><div class="row between"><a class="meta" href="${href("/learn")}">‹ Learn</a><span class="meta">${esc(story.name)} · ${esc(story.title)}</span></div>${meters()}<div class="scene">${inner}</div></div>`; window.scrollTo(0, 0); };
-  const chip = (label, v, unit = "") => (v ? `<span class="delta ${v > 0 ? "up" : "down"}">${label} ${v > 0 ? "+" : ""}${unit === "$" ? money(v) : v}${unit && unit !== "$" ? " " + unit : ""}</span>` : "");
-  const intro = () => {
-    st = E.start(story); w = 0; pos = 0; picks = [];
-    app.innerHTML = `<div class="story-play">
-      <a class="meta" href="${href("/learn")}">‹ Learn</a>
-      <div class="scene intro"><span class="story-kicker">Before the Line · ${esc(story.cause)}</span><h1>${esc(story.name)}</h1><p class="lede">${esc(story.who)}</p>
-        <div class="goal"><b>Your goal:</b> ${esc(story.goal)}</div>
-        <ul class="how"><li><b>${story.weeks.length} weeks.</b> Each week, money comes in, bills go out, and you make choices.</li><li><b>Watch three things:</b> money, days of food at home, and stress.</li><li>If food runs out, you buy what the money left can cover. When both run out, the household goes hungry.</li></ul>
-        <p class="meta">You start with ${money(st.money)} and ${st.food} days of food. Amounts are realistic examples for North Texas.</p>
-        <div><button class="btn" type="button" id="go">Start ${esc(story.name.startsWith("The ") ? "the story" : story.name + "'s month")}</button></div></div></div>`;
-    $("#go").addEventListener("click", weekStart);
-  };
-  const weekStart = () => {
-    const before = st.log.length;
-    E.payday(story, st, w);
-    const items = st.log.slice(before);
-    if (!items.length) return next();
-    frame(`<span class="story-kicker">Week ${w + 1}</span><h2>This week</h2><div class="list">${items.map((i) => `<div><span>${esc(i.label)}</span><b>${i.money ? money(i.money) : ""}${i.food ? `+${i.food} days of food` : ""}</b></div>`).join("")}</div><div><button class="btn" type="button" id="nx">Continue</button></div>`);
-    $("#nx").addEventListener("click", next);
-  };
-  const next = () => {
-    const n = E.nextScene(story.weeks[w], st.flags, pos);
-    if (!n) return weekDone();
-    pos = n.index + 1;
-    const sc = n.scene;
-    frame(`<span class="story-kicker">Week ${w + 1}</span><p class="scene-text">${esc(sc.text)}</p><div class="choices">${sc.choices.map((c, i) => { const ok = E.canChoose(st, c); return `<button type="button" class="choice" data-c="${i}" ${ok ? "" : "disabled"}><span>${esc(c.label)}</span>${ok ? "" : `<small>Not enough money</small>`}</button>`; }).join("")}</div>`);
-    $$("[data-c]").forEach((b) => b.addEventListener("click", () => {
-      const c = sc.choices[Number(b.dataset.c)];
-      const was = { money: st.money, food: st.food, stress: st.stress, debt: st.debt };
-      E.choose(st, sc, c, w); picks.push(c.id);
-      frame(`<span class="story-kicker">Week ${w + 1}</span><p class="scene-text muted">${esc(sc.text)}</p><div class="picked">${esc(c.label)}</div><p class="result">${esc(c.result)}</p>
-        <div class="row" style="gap:6px">${chip("Money", st.money - was.money, "$")}${chip("Food", st.food - was.food, "days")}${chip("Stress", st.stress - was.stress)}${st.debt > was.debt ? `<span class="delta down">You owe ${money(st.debt - was.debt)}</span>` : ""}</div>
-        <div><button class="btn" type="button" id="nx">Continue</button></div>`);
-      $("#nx").addEventListener("click", next);
-    }));
-  };
-  const weekDone = () => {
-    E.weekEnd(story, st, w);
-    const last = st.log.at(-1);
-    frame(`<span class="story-kicker">End of week ${w + 1}</span><h2>${last.hungry ? "Not enough food this week" : "Everyone ate this week"}</h2>
-      <div class="list">${last.bought ? `<div><span>Bought ${last.bought} more ${last.bought === 1 ? "day" : "days"} of food</span><b>${money(-last.spent)}</b></div>` : ""}<div><span>Days of meals used</span><b>${last.ate}</b></div>${last.hungry ? `<div><span>Days the household went hungry</span><b class="low">${last.hungry}</b></div>` : ""}</div>
-      <div><button class="btn" type="button" id="nx">${w + 1 < story.weeks.length ? `Start week ${w + 2}` : "See how the month ended"}</button></div>`);
-    $("#nx").addEventListener("click", () => { w++; pos = 0; if (w < story.weeks.length) weekStart(); else finish(); });
-  };
-  const finish = async () => {
-    frame(`<p class="muted">Saving…</p>`);
-    let r;
-    try { r = await api(`/api/hub/learn/stories/${story.id}`, { method: "POST", body: { choices: picks } }); }
-    catch (e) { frame(`<div class="alert error">${esc(e.message)}</div><div><button class="btn" type="button" id="again">Start again</button></div>`); $("#again").addEventListener("click", intro); return; }
-    const o = r.outcome;
-    homeCache = null;
-    app.innerHTML = `<div class="story-play"><a class="meta" href="${href("/learn")}">‹ Learn</a>
-      <div class="scene end ${o.tone}"><span class="pill ${TONE[o.tone][1]}">${TONE[o.tone][0]}</span><h1>${esc(o.headline)}</h1>${o.tone !== "made_it" ? `<p class="muted" style="margin:0">${[o.hungry_days ? `${o.hungry_days} ${o.hungry_days === 1 ? "day" : "days"} without enough food` : "", o.owed ? `${money(o.owed)} borrowed or billed for later` : "", o.stress >= 8 ? "stress near the breaking point" : ""].filter(Boolean).join(", ").replace(/^./, (c) => c.toUpperCase())}.</p>` : ""}
-        <div class="kpis"><div class="kpi"><b>${o.hungry_days}</b><span>days without enough food</span></div><div class="kpi"><b>${money(o.money)}</b><span>left at the end</span></div>${o.owed ? `<div class="kpi"><b>${money(o.owed)}</b><span>owed next month</span></div>` : ""}<div class="kpi"><b>${o.stress} / 10</b><span>stress</span></div></div></div>
-      <div class="card"><h2>Why this happens</h2><ul class="why">${r.why.map((f) => `<li>${esc(f.text)} <a href="${esc(f.source.url)}" target="_blank" rel="noopener">${esc(f.source.title)}</a></li>`).join("")}</ul></div>
-      <form class="card" id="rf"><h2>Think about it</h2><label for="rf-t">${esc(r.reflect)}</label><textarea id="rf-t" rows="3" maxlength="2000" placeholder="Only you can see this."></textarea><div><button class="btn ghost small" type="submit">Save my thoughts</button></div></form>
-      <div class="card"><h2>What you can do</h2><div class="list actions">${r.actions.map((a) => `<a class="rowlink" href="${a.path ? href(a.path) : esc(a.url)}" ${a.path ? "" : 'target="_blank" rel="noopener"'}><span>${esc(a.label)}</span><span aria-hidden="true">›</span></a>`).join("")}</div></div>
-      <div class="row" style="gap:8px"><a class="btn ghost" href="${href("/learn")}">Try another story</a><button class="btn ghost" type="button" id="again">Play ${esc(story.name)} again</button></div></div>`;
-    window.scrollTo(0, 0);
-    $("#again").addEventListener("click", intro);
-    $("#rf").addEventListener("submit", async (e) => { e.preventDefault(); try { await api(`/api/hub/learn/stories/${story.id}`, { method: "PATCH", body: { reflection: $("#rf-t").value } }); toast("Saved."); } catch (err) { toast(err.message); } });
-  };
-  intro();
-}
-
-/* Training: lessons, quiz, certificate */
-async function trainingView(id) {
-  const { module: m } = await api(`/api/hub/learn/modules/${encodeURIComponent(id)}`);
-  let step = 0;
-  const total = m.lessons.length + 1;
-  const bar = () => `<div class="bar" aria-hidden="true"><i style="width:${Math.round((step / total) * 100)}%"></i></div>`;
-  const head = () => `<a class="meta" href="${href("/learn")}">‹ Learn</a><div class="row between"><span class="story-kicker">${esc(m.group)} · ${m.minutes} min</span><span class="meta">${Math.min(step + 1, total)} of ${total}</span></div><h1>${esc(m.title)}</h1>${bar()}`;
-  const lesson = () => {
-    if (step >= m.lessons.length) return quiz();
-    const l = m.lessons[step];
-    app.innerHTML = `<div class="story-play">${head()}
-      <div class="scene"><h2>${esc(l.heading)}</h2><ul class="lesson">${l.points.map((p) => `<li>${esc(p)}</li>`).join("")}</ul>
-      <div class="row" style="gap:8px">${step ? `<button class="btn ghost" type="button" id="bk">Back</button>` : ""}<button class="btn" type="button" id="nx">${step + 1 < m.lessons.length ? "Next" : "Take the quiz"}</button></div></div>
-      ${step === 0 && m.group === "Safety" ? `<p class="meta">These steps follow the official guidance listed at the end. They don't replace a certified CPR and first aid class.</p>` : ""}</div>`;
-    window.scrollTo(0, 0);
-    $("#nx").addEventListener("click", () => { step++; lesson(); });
-    $("#bk")?.addEventListener("click", () => { step--; lesson(); });
-  };
-  const quiz = () => {
-    app.innerHTML = `<div class="story-play">${head()}
-      <form class="scene" id="qz"><h2>Quiz</h2><p class="muted" style="margin:0">Get ${Math.ceil(m.quiz.length * 0.8)} of ${m.quiz.length} right to pass.</p>
-      ${m.quiz.map((q, i) => `<fieldset class="q" id="q${i}"><legend>${i + 1}. ${esc(q.q)}</legend>${q.options.map((o, k) => `<label class="opt"><input type="radio" name="q${i}" value="${k}" required><span>${esc(o)}</span></label>`).join("")}<p class="why-line" hidden></p></fieldset>`).join("")}
-      <div class="row" style="gap:8px"><button class="btn ghost" type="button" id="bk">Back to lessons</button><button class="btn" type="submit">Check my answers</button></div><div id="qz-msg" aria-live="polite"></div></form></div>`;
-    window.scrollTo(0, 0);
-    $("#bk").addEventListener("click", () => { step = 0; lesson(); });
-    $("#qz").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const answers = m.quiz.map((_, i) => e.target.querySelector(`input[name=q${i}]:checked`)?.value);
-      if (answers.some((a) => a == null)) { $("#qz-msg").innerHTML = `<div class="alert error">Answer every question.</div>`; return; }
-      const b = e.target.querySelector("button[type=submit]"); busy(b, true, "Checking…");
-      try {
-        const r = await api(`/api/hub/learn/modules/${m.id}`, { method: "POST", body: { answers: answers.map(Number) } });
-        r.results.forEach((x, i) => {
-          const fs = $(`#q${i}`); fs.classList.add(x.correct ? "right" : "wrong");
-          const why = fs.querySelector(".why-line"); why.hidden = false; why.textContent = `${x.correct ? "Correct." : `The answer: ${m.quiz[i].options[x.answer]}.`} ${x.why}`;
-          $$("input", fs).forEach((inp) => (inp.disabled = true));
-        });
-        homeCache = null;
-        const pct = Math.round(r.score * 100);
-        $("#qz-msg").innerHTML = r.passed
-          ? `<div class="alert success"><b>You passed with ${pct}%.</b> <button class="btn small" type="button" id="cert">Get your certificate</button></div>`
-          : `<div class="alert"><b>${pct}%.</b> You need 80% to pass. Review the answers above and try again. <button class="btn small" type="button" id="retry">Try again</button></div>`;
-        b.remove();
-        $("#cert")?.addEventListener("click", () => certificate(m, pct));
-        $("#retry")?.addEventListener("click", quiz);
-      } catch (err) { busy(b, false); $("#qz-msg").innerHTML = `<div class="alert error">${esc(err.message)}</div>`; }
-    });
-    const src = document.createElement("div");
-    src.className = "card"; src.style.marginTop = "16px";
-    src.innerHTML = m.sources.length ? `<h2>Sources</h2><ul class="why">${m.sources.map((s) => `<li><a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.title)}</a></li>`).join("")}</ul>` : "";
-    if (m.sources.length) $(".story-play").append(src);
-  };
-  const certificate = (mod, pct) => {
-    app.innerHTML = `<div class="stack" style="max-width:860px">
-      <div class="row between no-print"><a class="meta" href="${href("/learn")}">‹ Learn</a><button class="btn small" type="button" onclick="print()">Print or save as PDF</button></div>
-      <div class="certificate"><img class="logo" src="/images/brand/logo-horizontal.svg" alt="That's Just Good"><span class="story-kicker">Certificate of completion</span><h1>${esc(me?.name || "")}</h1><p>completed the volunteer training</p><h2>${esc(mod.title)}</h2><p class="muted">Passed with ${pct}% on ${esc(dateNice(today()))} · My Impact Hub by That's Just Good</p><p class="meta">This training doesn't replace a certified CPR and first aid class.</p></div>
-    </div>`;
-    window.scrollTo(0, 0);
-  };
-  lesson();
 }
 
 boot();

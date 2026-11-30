@@ -282,24 +282,6 @@ insert into storage.buckets (id, name, public)
 values ('hub-photos', 'hub-photos', false)
 on conflict (id) do update set public = false;
 
--- Learn: Before the Line stories and volunteer training. One row per person per story or training (best result kept).
-create table if not exists hub_learning (
-  id uuid primary key default gen_random_uuid(),
-  profile_id uuid not null references hub_profiles (id) on delete cascade,
-  item_type text not null check (item_type in ('story', 'module')),
-  item_id text not null,
-  score numeric,
-  passed boolean not null default false,
-  outcome jsonb,
-  reflection text,
-  completed_at timestamptz not null default now(),
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now(),
-  unique (profile_id, item_type, item_id)
-);
--- Trainings a group requires its members to finish
-alter table hub_groups add column if not exists required_training text[] not null default '{}';
-
 -- Website leads: Hub waitlist, Impact Partners inquiries and contact messages.
 create table if not exists leads (
   id uuid primary key default gen_random_uuid(),
@@ -321,5 +303,4 @@ alter table hub_entries enable row level security;
 alter table hub_transcripts enable row level security;
 alter table hub_projects enable row level security;
 alter table hub_orgs enable row level security;
-alter table hub_learning enable row level security;
 alter table leads enable row level security;
