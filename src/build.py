@@ -10,8 +10,8 @@ DOMAIN = "https://thatsjustgood.com"  # primary domain on Netlify; www redirects
 
 PAGES = [
     # slug, file, nav label, <title>, meta description
-    ("home", "index.html", None, "My Impact Hub by That's Just Good | Track Every Good Thing You Do",
-     "My Impact Hub is the free app for everyone who does good: log volunteer hours, acts of good like fostering, and skills projects, get them confirmed, earn Good Points and get your yearly Impact Unwrapped. Plans for schools, groups and companies."),
+    ("home", "index.html", None, "My Impact Hub: Track Your Volunteer Hours | That's Just Good",
+     "The free app to track volunteer hours, acts of good and skills projects. Get them confirmed, earn Good Points and see your year of impact."),
     ("community", "community.html", "Free Community Events", "Community Pop-Up Volunteer Events | That's Just Good",
      "Free community pop-up events where neighbors come together to help a local cause. Get pop-up alerts or bring one to your neighborhood."),
     ("team-building", "team-building.html", "Team Building", "Team Building Impact Events in DFW | That's Just Good",
@@ -20,8 +20,8 @@ PAGES = [
      "Nico Makes A Difference reading visits for schools, daycares, libraries and youth programs: a story, a conversation and a hands-on kindness activity."),
     ("partners", "partners.html", "For Companies", "Corporate Impact Partners & the Good Council | That's Just Good",
      "Join the Corporate Good Council or hire That's Just Good to design and run your company's volunteer program, from team events to company-wide Days of Service."),
-    ("impact-hub", "impact-hub.html", "My Impact Hub", "My Impact Hub: Volunteer Hour Tracking for Groups, Students & Companies",
-     "Track volunteer hours, acts of good like fostering, skills-based projects and goals for NHS chapters, clubs, Greek life, companies and students. Verified transcripts, awards, badges and an annual Impact Unwrapped. Join the waitlist."),
+    ("impact-hub", "impact-hub.html", "My Impact Hub", "My Impact Hub: Track Volunteer Hours and Acts of Good",
+     "Free volunteer hour tracking for students, NHS chapters, clubs and companies, with confirmed hours, verified transcripts, badges and Impact Unwrapped."),
     ("podcast", "podcast.html", "Podcast", "That's Just Good Podcast with Nick Marino Jr.",
      "Nick Marino Jr. talks with founders, nonprofit leaders and everyday changemakers about doing good in their communities. Listen on Spotify, Apple and YouTube."),
     ("books", "books.html", "Books", "Nico Makes A Difference Children's Books by Nick Marino Jr.",
