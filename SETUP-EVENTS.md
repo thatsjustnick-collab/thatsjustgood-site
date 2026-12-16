@@ -21,6 +21,15 @@ Keys never go in this repository or in a chat. They go only into Netlify (step 4
    **Allow new users to sign up** is **on**. The dashboard stays private: only people on your Team list can open it.
 5. Copy the keys from https://supabase.com/dashboard/project/_/settings/api-keys: the **Project URL**,
    the **publishable (anon) key** and the **secret (service_role) key**.
+6. **Send sign-in emails through Brevo (required before launch).** Supabase's built-in email only sends to your own
+   team's addresses, a few an hour, so the public can't sign in without this.
+   - In Brevo, get the SMTP login and create an SMTP key: https://app.brevo.com/settings/keys/smtp
+   - In Supabase, open https://supabase.com/dashboard/project/_/auth/smtp, turn on **Enable custom SMTP**, and enter:
+     sender email `dogood@thatsjustgood.com`, sender name `That's Just Good`, host `smtp-relay.brevo.com`, port `587`,
+     username = your Brevo SMTP login, password = the SMTP key. Save.
+   - Raise the email limit to 100 an hour at https://supabase.com/dashboard/project/_/auth/rate-limits
+7. Free Supabase projects pause after a week with no activity. Once the site's keys are in Netlify, the Hub's daily
+   reminder job keeps it awake. If it ever pauses, click **Restore** at https://supabase.com/dashboard/projects
 
 ## 2. Stripe (deposits, balance invoices, supply chip-ins, My Impact Hub Pro)
 
