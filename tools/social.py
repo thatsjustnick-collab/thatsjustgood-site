@@ -2,7 +2,7 @@
   content/share/<slug>.jpg      the picture that shows when someone texts or posts the link (committed, used by the site)
   social-out/<slug>/1.jpg ...   carousel, 1080 x 1350, for Instagram, Facebook and LinkedIn
   social-out/<slug>/story.jpg   story, 1080 x 1920, with open space for a question sticker
-  social-out/<slug>/reel.mp4    reel, 1080 x 1920, no sound (add a trending song in the app)
+  social-out/<slug>/reel.mp4    reel, 1080 x 1920, with original music and sound effects (tools/reel_sound.py)
   social-out/<slug>/captions.md the words for each app
 Run: python3 tools/social.py <slug or "all"> [stills]     Needs playwright, opencv-python-headless, numpy and ffmpeg.
 Slides: cover, words, list, stat, end. Themes: sky, sun, coral, navy, paper. *Stars* put a highlighter on words."""
@@ -11,7 +11,7 @@ import cv2, numpy as np
 from playwright.sync_api import sync_playwright
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
-import blog
+import blog, reel_sound
 
 THEMES = {  # background, words, highlighter, words on the highlighter
     "sky": ("#8ED1FC", "#13294B", "#FFFFFF", "#13294B"), "sun": ("#FFC83D", "#13294B", "#FFFFFF", "#13294B"),
@@ -96,14 +96,16 @@ def over(base, png, zoom=1.0, dy=0, turn=0.0, k=1.0):
     return cv2.add(cv2.multiply(base, 255 - a, scale=1 / 255), cv2.multiply(png[:, :, :3], a, scale=1 / 255))
 
 
-def reel(slides, layers, out):
+def reel(slides, layers, out, slug, mood):
+    lengths, silent = [], out.with_name("silent.mp4")
     enc = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
-                            "-c:v", "libx264", "-crf", "19", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out)], stdin=subprocess.PIPE)
+                            "-c:v", "libx264", "-crf", "19", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(silent)], stdin=subprocess.PIPE)
     prev, total = None, 0
     for i, (s, (art, text)) in enumerate(zip(slides, layers)):
         c = THEMES[s["theme"]][0]; back = np.full((H, W, 3), [int(c[j:j + 2], 16) for j in (5, 3, 1)], np.uint8)
         words = len(" ".join([s["title"], s.get("text", ""), s.get("number", ""), *s.get("items", [])]).split())
         n = int(FPS * (2.8 if s["kind"] == "end" else min(3.8, max(2.0, .8 + words / 5))))
+        n = reel_sound.snap(n, mood); lengths.append(n)           # scenes change on the beat
         still = over(back, text)
         for f in range(n):
             t = 1 if i == 0 else ease((f - 3) / 10)               # the first frame is complete: it's the cover people see
@@ -117,6 +119,10 @@ def reel(slides, layers, out):
         prev = now
     enc.stdin.close()
     if enc.wait(): sys.exit("ffmpeg failed")
+    wav = out.with_name("sound.wav")
+    reel_sound.make(lengths, wav, slug, mood, [a is not None for a, _ in layers])
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(silent), "-i", str(wav), "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", str(out)], check=True)
+    silent.unlink(); wav.unlink()
     return total / FPS
 
 
@@ -149,7 +155,7 @@ def main():
             shot(story(p), out / "story.jpg", 1080, 1920)
             link = f"https://thatsjustgood.com/blog/{p['slug']}"
             (out / "captions.md").write_text(f"# {p['title']}\n\n{link}\n\n## Instagram and reel\n\n{soc['instagram']}\nLink in bio.\n\n## Facebook\n\n{soc['facebook']}\n{link}\n\n## LinkedIn\n\n{soc['linkedin']}\n{link}\n\n## Text to a friend\n\n{soc['text']} {link}\n\n## Story\n\nPost story.jpg, add a question or poll sticker in the open space, then add the link sticker.\n", encoding="utf-8")
-            print(p["slug"], len(slides), "slides", "" if stills else f"reel {reel(slides, layers, out / 'reel.mp4'):.1f}s")
+            print(p["slug"], len(slides), "slides", "" if stills else f"reel {reel(slides, layers, out / 'reel.mp4', p['slug'], soc.get('sound', 'bright')):.1f}s")
     shutil.rmtree(tmp)
 
 

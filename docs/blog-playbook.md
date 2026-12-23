@@ -35,6 +35,7 @@ The `social` part of the post: 6 slides (5 to 8), a story question, and differen
 - One idea per slide. Under 20 words. Star the *few words* that matter.
 - Change the background every slide. Use a drawing on at least three.
 - The last slide asks for one easy thing: tag someone, send it, save it.
+- Every reel gets its own original music, with a whoosh and pop on each change. It's automatic and free to use. Add `sound: warm` under `social` for a serious topic; the default is `bright`.
 - Each app gets its own words. Instagram is warm and short, Facebook talks to parents and neighbors, LinkedIn talks to people who lead teams.
 
 ## Steps
