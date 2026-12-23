@@ -107,6 +107,15 @@ p { margin: 0; }
 .btn-row { display: flex; flex-wrap: wrap; gap: 12px; }
 @media (prefers-reduced-motion: reduce) { .btn { transition: none; } .btn:hover { transform: none; } }
 
+/* Newest episode banner */
+.ep-banner { background: #FFC83D; color: #13294B; padding-top: env(safe-area-inset-top, 0px); }
+.ep-banner p { padding-block: 10px; text-align: center; font-weight: 600; font-size: 0.98rem; line-height: 1.4; text-wrap: balance; }
+.ep-banner a { font-weight: 700; text-underline-offset: 3px; display: inline-block; padding-block: 2px; }
+.ep-banner a:hover { text-decoration-thickness: 3px; }
+.ep-banner a:focus-visible { outline: 3px solid #13294B; outline-offset: 2px; border-radius: 4px; }
+@media print { .ep-banner { display: none; } }
+#latest { scroll-margin-top: 72px; }
+
 /* Header */
 body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 60; background: var(--paper); }
 .site-header {

@@ -213,7 +213,8 @@
       var play = playButton(ep, holder); if (play) row.appendChild(play);
       row.appendChild(listenLink(ep, LIVE && ep.audio ? "Episode page" : "Listen now", play ? "ghost" : ""));
       var vid = findVideo(ep, videos);
-      if (vid) { var y = el("a", "btn small ghost", "Watch on YouTube"); y.href = "https://www.youtube.com/watch?v=" + vid.id; y.target = "_blank"; y.rel = "noopener"; row.appendChild(y); }
+      // Always offer a way to watch: this episode's video, or the channel until the video is matched
+      var y = el("a", "btn small ghost", "Watch on YouTube"); y.href = vid ? "https://www.youtube.com/watch?v=" + vid.id : SHOW.youtube; y.target = "_blank"; y.rel = "noopener"; row.appendChild(y);
       body.appendChild(row); body.appendChild(holder);
       box.appendChild(body);
     });

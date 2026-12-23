@@ -136,7 +136,9 @@ def header(mode, current=None):
             cur = ' aria-current="page"' if key == current else ""
             items.append(f'<a href="{L[key]}"{cur}>{LABEL[key]}</a>')
     items.append(f'<a class="btn" href="{L["impact-hub"]}#waitlist" data-hub-cta>Join the waitlist</a>')
-    return f'''<header class="site-header"><div class="wrap header-row" style="position:relative">
+    # Points to the newest episode on the Podcast page, which updates itself from the feed, so this never needs editing
+    banner = "" if current == "podcast" else f'<div class="ep-banner"><p class="wrap">Our newest episode of the That\'s Just Good Podcast is live. <a href="{L["podcast"]}{"#latest" if mode == "site" else ""}">Watch or listen here</a></p></div>'
+    return f'''{banner}<header class="site-header"><div class="wrap header-row" style="position:relative">
   <a class="wordmark" href="{L["home"]}" aria-label="That's Just Good home"><img class="logo-light" src="/images/brand/logo-horizontal.svg" alt="" width="248" height="44"><img class="logo-dark" src="/images/brand/logo-horizontal-reversed.svg" alt="" width="248" height="44"></a>
   <button class="menu-btn" type="button" aria-expanded="false" aria-controls="site-nav">Menu</button>
   <nav class="nav" id="site-nav" aria-label="Main">{"".join(items)}</nav>
