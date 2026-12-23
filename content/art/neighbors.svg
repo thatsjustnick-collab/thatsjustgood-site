@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 760" role="img" aria-label="Two smiling houses side by side with a bag of groceries between them">
+  <ellipse cx="500" cy="690" rx="480" ry="34" fill="#13294B" opacity=".14"/>
+  <g transform="rotate(-3 240 480)"><path d="M40 350 L240 170 L440 350 Z" fill="#FF5B4A"/><rect x="330" y="190" width="52" height="110" fill="#13294B"/><rect x="74" y="342" width="332" height="346" rx="14" fill="#FFFFFF"/>
+    <rect x="124" y="404" width="78" height="92" rx="12" fill="#13294B"/><rect x="278" y="404" width="78" height="92" rx="12" fill="#13294B"/><circle cx="150" cy="432" r="12" fill="#fff"/><circle cx="304" cy="432" r="12" fill="#fff"/>
+    <path d="M150 566 Q240 640 332 560" fill="none" stroke="#FF5B4A" stroke-width="24" stroke-linecap="round"/></g>
+  <g transform="rotate(3 770 480)"><path d="M570 330 L770 150 L970 330 Z" fill="#13294B"/><rect x="604" y="322" width="332" height="366" rx="14" fill="#8ED1FC"/>
+    <rect x="654" y="390" width="78" height="92" rx="12" fill="#13294B"/><rect x="808" y="390" width="78" height="92" rx="12" fill="#13294B"/><circle cx="706" cy="418" r="12" fill="#fff"/><circle cx="860" cy="418" r="12" fill="#fff"/>
+    <path d="M680 556 Q770 630 862 550" fill="none" stroke="#FF5B4A" stroke-width="24" stroke-linecap="round"/></g>
+  <g transform="rotate(-5 505 600)"><path d="M470 470 q-14 -62 26 -86" fill="none" stroke="#2F8F5B" stroke-width="22" stroke-linecap="round"/><path d="M520 470 q10 -78 -20 -104" fill="none" stroke="#2F8F5B" stroke-width="22" stroke-linecap="round"/><rect x="532" y="392" width="34" height="110" rx="17" fill="#F2B36B" transform="rotate(14 549 447)"/>
+    <path d="M428 474 H584 L570 694 H442 Z" fill="#C98F58"/><path d="M428 474 H584 L581 516 H431 Z" fill="#B07A46"/><path d="M506 640 c-52 -34 -58 -78 -24 -84 c14 -2 22 8 24 16 c2 -8 10 -18 24 -16 c34 6 28 50 -24 84Z" fill="#FF5B4A"/></g>
+</svg>

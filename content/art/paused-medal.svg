@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 760" role="img" aria-label="A gold medal with a pause symbol for eyes and a smile">
+  <path d="M330 -20 L470 -20 L560 270 L430 330 Z" fill="#FF5B4A"/><path d="M670 -20 L530 -20 L440 270 L570 330 Z" fill="#1E6FB0"/>
+  <path d="M430 330 L560 270 L535 190 L465 190 Z" fill="#13294B" opacity=".18"/>
+  <g transform="rotate(-6 500 490)"><circle cx="500" cy="490" r="236" fill="#13294B"/><circle cx="500" cy="478" r="236" fill="#FFC83D"/><circle cx="500" cy="478" r="196" fill="none" stroke="#13294B" stroke-width="10" stroke-dasharray="2 26" stroke-linecap="round"/>
+  <rect x="418" y="376" width="52" height="124" rx="16" fill="#13294B"/><rect x="530" y="376" width="52" height="124" rx="16" fill="#13294B"/>
+  <path d="M408 548 Q500 626 594 540" fill="none" stroke="#FF5B4A" stroke-width="26" stroke-linecap="round"/></g>
+  <g fill="none" stroke="#13294B" stroke-width="14" stroke-linecap="round"><path d="M170 360 L116 336"/><path d="M152 470 L92 474"/><path d="M178 580 L126 612"/><path d="M830 360 L884 336"/><path d="M848 470 L908 474"/><path d="M822 580 L874 612"/></g>
+</svg>

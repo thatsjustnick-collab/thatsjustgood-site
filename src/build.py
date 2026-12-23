@@ -1,6 +1,7 @@
 """Builds the deployable multi-page site (../site) and the single-file preview (../preview/index.html)
 from the same page fragments, styles and script. Run: python3 build.py"""
 import os, shutil, html
+import blog
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -26,6 +27,8 @@ PAGES = [
      "Nick Marino Jr. talks with founders, nonprofit leaders and everyday changemakers about doing good in their communities. Listen on Spotify, Apple and YouTube."),
     ("books", "books.html", "Books", "Nico Makes A Difference Children's Books by Nick Marino Jr.",
      "Nico Makes A Difference is a children's book series by Nick Marino Jr. that shows kids helping others is something they can do right now. Bulk orders and school visits available."),
+    ("blog", "blog/index.html", "Blog", "The Good Blog: Volunteering Made Simple | That's Just Good",
+     "Straight answers about volunteering, service hours and everyday good for students, families, clubs and teams. A new post every Monday."),
     ("about", "about.html", "About", "About That's Just Good and Founder Nick Marino Jr.",
      "Founded in 2020 by Nick Marino Jr., That's Just Good is a Dallas-Fort Worth events, technology and media brand that brings people together to do good."),
     ("plan", "plan.html", None, "Plan Your Team Building Event | That's Just Good",
@@ -38,13 +41,14 @@ PAGES = [
 NAV = [
     ("impact-hub", None),
     ("For Groups", ["team-building", "partners"]),
-    ("Stories & Events", ["community", "kids", "podcast", "books"]),
+    ("Stories & Events", ["blog", "community", "kids", "podcast", "books"]),
     ("about", None),
     ("contact", None),
 ]
 TAGLINE = "Do good together. See it add up."
 # One plain line under each menu item, so visitors know where a link goes before they click
 NAV_DESC = {
+    "blog": "Straight answers, new every Monday",
     "community": "Free volunteer events anyone can join",
     "team-building": "A volunteer event just for your team",
     "kids": "Nico story time and a kindness activity",
@@ -54,7 +58,7 @@ NAV_DESC = {
 }
 # Pages that end with a "start tracking in the Hub" band. Events, the podcast and books are how people
 # find us; the Hub is where we want everyone to end up.
-HUB_BAND_PAGES = {"community", "kids", "podcast", "books", "team-building", "about"}
+HUB_BAND_PAGES = {"blog", "community", "kids", "podcast", "books", "team-building", "about"}
 HUB_BAND = '''<section class="band hub-band">
   <div class="wrap split" style="align-items:center">
     <div class="stack">
@@ -86,9 +90,20 @@ def read(*p):
         return f.read()
 
 
+def path_of(slug, f):
+    return "/" if slug == "home" else "/" + f.replace("/index.html", "").replace(".html", "")
+
+
+def page_body(slug):
+    body = read("pages", slug + ".html") + (HUB_BAND if slug in HUB_BAND_PAGES else "")
+    if slug == "blog":
+        return body.replace("{{POSTS}}", blog.index_html())
+    return body.replace("{{LATEST}}", blog.latest_html()) if slug == "home" else body
+
+
 def links(mode):
     if mode == "site":
-        return {slug: ("/" if slug == "home" else "/" + f.replace(".html", "")) for slug, f, *_ in PAGES}
+        return {slug: path_of(slug, f) for slug, f, *_ in PAGES}
     out = {slug: "#" + slug for slug, *_ in PAGES}
     out["plan"] = "#team-building"  # the planner needs the live API, so the preview points to Team Building
     return out
@@ -141,7 +156,7 @@ def footer(mode):
       <li><a href="{L["impact-hub"]}">How it works</a></li><li><a href="{L["impact-hub"]}#pricing">Plans and prices</a></li>
       <li><a href="{L["impact-hub"]}#groups">Bring your group</a></li><li><a href="{L["team-building"]}">Team Building</a></li><li><a href="{L["partners"]}">For Companies</a></li></ul></div>
     <div><div class="footer-head">Stories &amp; Events</div><ul>
-      <li><a href="{L["community"]}">Free Community Events</a></li><li><a href="{L["kids"]}">School Reading Visits</a></li>
+      <li><a href="{L["blog"]}">Blog</a></li><li><a href="{L["community"]}">Free Community Events</a></li><li><a href="{L["kids"]}">School Reading Visits</a></li>
       <li><a href="{L["podcast"]}">Podcast</a></li><li><a href="{L["books"]}">Books</a></li><li><a href="{L["about"]}">About</a></li><li><a href="{L["contact"]}">Contact</a></li></ul></div>
     <div><div class="footer-head">Follow</div><ul>
       <li><a href="https://www.instagram.com/thatsjustgood" target="_blank" rel="noopener">Instagram</a></li>
@@ -171,7 +186,7 @@ FOUNDER = {
 
 def page_url(slug):
     f = dict((s, fn) for s, fn, *_ in PAGES)[slug]
-    return DOMAIN + ("/" if slug == "home" else "/" + f.replace(".html", ""))
+    return DOMAIN + path_of(slug, f)
 
 
 def faqs(slug):
@@ -295,6 +310,7 @@ def llms_txt():
     ]
     for slug, _f, label, title, desc in PAGES:
         lines.append(f"- [{label or title.split(' | ')[0]}]({page_url(slug)}): {desc}")
+    lines += ["", "## Blog posts", ""] + [f"- [{p['title']}]({DOMAIN}/blog/{p['slug']}): {p['answer']}" for p in blog.live_posts()]
     lines += ["", "## Optional", "",
               f"- [Sitemap]({DOMAIN}/sitemap.xml)",
               f"- [Podcast on Spotify]({SOCIAL['spotify']})", f"- [Podcast on Apple]({SOCIAL['apple']})",
@@ -306,10 +322,11 @@ def build_extras():
     """robots.txt, sitemap.xml, web manifest, favicon.ico at the root, and a branded 404 page."""
     import datetime, json
     today = datetime.date.today().isoformat()
-    urls = [DOMAIN + ("/" if slug == "home" else "/" + f.replace(".html", "")) for slug, f, *_ in PAGES]
+    urls = [(DOMAIN + path_of(slug, f), today) for slug, f, *_ in PAGES]
+    urls += [(f"{DOMAIN}/blog/{p['slug']}", p.get("updated") or p["date"]) for p in blog.live_posts()]
     sm = ['<?xml version="1.0" encoding="UTF-8"?>', '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
-    for u in urls:
-        sm.append(f"  <url><loc>{u}</loc><lastmod>{today}</lastmod></url>")
+    for u, day in urls:
+        sm.append(f"  <url><loc>{u}</loc><lastmod>{day}</lastmod></url>")
     sm.append("</urlset>")
     with open(os.path.join(SITE, "sitemap.xml"), "w") as f:
         f.write("\n".join(sm) + "\n")
@@ -369,32 +386,15 @@ def stamp_assets():
     import hashlib, glob
     files = {name: hashlib.md5(open(os.path.join(SITE, "assets", name), "rb").read()).hexdigest()[:8]
              for name in ("style.css", "site.js", "app.js", "admin.js", "hub.js", "hub.css")}
-    for path in glob.glob(os.path.join(SITE, "*.html")) + glob.glob(os.path.join(SITE, "hub", "*.html")):
+    for path in glob.glob(os.path.join(SITE, "*.html")) + glob.glob(os.path.join(SITE, "hub", "*.html")) + glob.glob(os.path.join(SITE, "blog", "*.html")):
         text = open(path, encoding="utf-8").read()
         for name, h in files.items():
             text = text.replace(f'"/assets/{name}"', f'"/assets/{name}?v={h}"')
         open(path, "w", encoding="utf-8").write(text)
 
 
-def build_site():
-    # Rebuilds pages and assets; never touches photos you've added to site/images
-    os.makedirs(os.path.join(SITE, "assets"), exist_ok=True)
-    os.makedirs(os.path.join(SITE, "images"), exist_ok=True)
-    shutil.copy(os.path.join(HERE, "style.css"), os.path.join(SITE, "assets", "style.css"))
-    shutil.copy(os.path.join(HERE, "site.js"), os.path.join(SITE, "assets", "site.js"))
-    shutil.copy(os.path.join(HERE, "app.js"), os.path.join(SITE, "assets", "app.js"))
-    shutil.copy(os.path.join(HERE, "admin.js"), os.path.join(SITE, "assets", "admin.js"))
-    shutil.copy(os.path.join(HERE, "admin.html"), os.path.join(SITE, "admin.html"))
-    shutil.copy(os.path.join(ROOT, "netlify", "lib", "pricing.mjs"), os.path.join(SITE, "assets", "pricing.js"))
-    # My Impact Hub app (served at hub.thatsjustgood.com)
-    os.makedirs(os.path.join(SITE, "hub"), exist_ok=True)
-    shutil.copy(os.path.join(HERE, "hub", "index.html"), os.path.join(SITE, "hub", "index.html"))
-    shutil.copy(os.path.join(HERE, "hub", "hub.js"), os.path.join(SITE, "assets", "hub.js"))
-    shutil.copy(os.path.join(HERE, "hub", "hub.css"), os.path.join(SITE, "assets", "hub.css"))
-    for slug, fname, _label, title, desc in PAGES:
-        body = fill(read("pages", slug + ".html") + (HUB_BAND if slug in HUB_BAND_PAGES else ""), "site")
-        url = DOMAIN + ("/" if slug == "home" else "/" + fname.replace(".html", ""))
-        doc = f'''<!doctype html>
+def write_page(slug, fname, title, desc, body, url, image, schema, kind="website"):
+    doc = f'''<!doctype html>
 <html lang="en" data-live>
 <head>
 <meta charset="utf-8">
@@ -404,18 +404,19 @@ def build_site():
 <link rel="canonical" href="{url}">
 <meta name="robots" content="index, follow, max-image-preview:large">
 <meta name="theme-color" content="#13294B">
-<meta property="og:type" content="website"><meta property="og:site_name" content="That's Just Good"><meta property="og:locale" content="en_US">
+<meta property="og:type" content="{kind}"><meta property="og:site_name" content="That's Just Good"><meta property="og:locale" content="en_US">
 <meta property="og:title" content="{html.escape(title)}"><meta property="og:description" content="{html.escape(desc)}">
 <meta property="og:url" content="{url}">
-<meta property="og:image" content="{DOMAIN}/images/brand/share-{slug}.jpg"><meta property="og:image:type" content="image/jpeg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="{html.escape(title)}">
-<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="{html.escape(title)}"><meta name="twitter:description" content="{html.escape(desc)}"><meta name="twitter:image" content="{DOMAIN}/images/brand/share-{slug}.jpg"><meta name="twitter:image:alt" content="{html.escape(title)}">
+<meta property="og:image" content="{image}"><meta property="og:image:type" content="image/jpeg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="{html.escape(title)}">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="{html.escape(title)}"><meta name="twitter:description" content="{html.escape(desc)}"><meta name="twitter:image" content="{image}"><meta name="twitter:image:alt" content="{html.escape(title)}">
 <link rel="icon" href="/favicon.ico" sizes="48x48">
 <link rel="icon" href="/images/brand/icon.svg" type="image/svg+xml">
 <link rel="icon" href="/images/brand/icon-32.png" type="image/png" sizes="32x32">
 <link rel="apple-touch-icon" href="/images/brand/apple-touch-icon.png">
 <link rel="manifest" href="/site.webmanifest">
+<link rel="alternate" type="application/rss+xml" title="The Good Blog" href="/blog/feed.xml">
 <link rel="alternate" type="text/plain" title="LLM summary" href="/llms.txt">
-<script type="application/ld+json">{structured_data(slug, url, title, desc)}</script>
+<script type="application/ld+json">{schema}</script>
 {FONTS}
 <link rel="stylesheet" href="/assets/style.css">
 </head>
@@ -431,8 +432,48 @@ def build_site():
 </body>
 </html>
 '''
-        with open(os.path.join(SITE, fname), "w", encoding="utf-8") as f:
-            f.write(doc)
+    with open(os.path.join(SITE, fname), "w", encoding="utf-8") as f:
+        f.write(doc)
+
+
+def build_blog():
+    """Posts dated today or earlier, their drawings and share images, and the feed."""
+    out, pics = os.path.join(SITE, "blog"), os.path.join(SITE, "images", "blog")
+    for d in (pics,):
+        shutil.rmtree(d, ignore_errors=True); os.makedirs(d)
+    for old in os.listdir(out):
+        if old != "index.html":
+            os.remove(os.path.join(out, old))
+    for p in blog.live_posts():
+        title = p["seo_title"] + (" | That's Just Good" if len(p["seo_title"]) < 45 else "")
+        shutil.copy(os.path.join(blog.CONTENT, "art", p["art"] + ".svg"), pics)
+        shutil.copy(os.path.join(blog.CONTENT, "share", p["slug"] + ".jpg"), pics)
+        write_page("blog", f"blog/{p['slug']}.html", title, p["description"], fill(blog.article_html(p, DOMAIN) + HUB_BAND, "site"),
+                   f"{DOMAIN}/blog/{p['slug']}", f"{DOMAIN}/images/blog/{p['slug']}.jpg", blog.schema(p, DOMAIN), "article")
+    with open(os.path.join(out, "feed.xml"), "w", encoding="utf-8") as f:
+        f.write(blog.rss(DOMAIN))
+
+
+def build_site():
+    # Rebuilds pages and assets; never touches photos you've added to site/images
+    os.makedirs(os.path.join(SITE, "assets"), exist_ok=True)
+    os.makedirs(os.path.join(SITE, "images"), exist_ok=True)
+    os.makedirs(os.path.join(SITE, "blog"), exist_ok=True)
+    shutil.copy(os.path.join(HERE, "style.css"), os.path.join(SITE, "assets", "style.css"))
+    shutil.copy(os.path.join(HERE, "site.js"), os.path.join(SITE, "assets", "site.js"))
+    shutil.copy(os.path.join(HERE, "app.js"), os.path.join(SITE, "assets", "app.js"))
+    shutil.copy(os.path.join(HERE, "admin.js"), os.path.join(SITE, "assets", "admin.js"))
+    shutil.copy(os.path.join(HERE, "admin.html"), os.path.join(SITE, "admin.html"))
+    shutil.copy(os.path.join(ROOT, "netlify", "lib", "pricing.mjs"), os.path.join(SITE, "assets", "pricing.js"))
+    # My Impact Hub app (served at hub.thatsjustgood.com)
+    os.makedirs(os.path.join(SITE, "hub"), exist_ok=True)
+    shutil.copy(os.path.join(HERE, "hub", "index.html"), os.path.join(SITE, "hub", "index.html"))
+    shutil.copy(os.path.join(HERE, "hub", "hub.js"), os.path.join(SITE, "assets", "hub.js"))
+    shutil.copy(os.path.join(HERE, "hub", "hub.css"), os.path.join(SITE, "assets", "hub.css"))
+    for slug, fname, _label, title, desc in PAGES:
+        write_page(slug, fname, title, desc, fill(page_body(slug), "site"), page_url(slug), f"{DOMAIN}/images/brand/share-{slug}.jpg",
+                   structured_data(slug, page_url(slug), title, desc))
+    build_blog()
     for slug, fname, title in APP_PAGES:
         body = fill(read("pages", f"app-{slug}.html"), "site")
         doc = f'''<!doctype html>
@@ -484,7 +525,7 @@ def build_site():
 def build_preview():
     os.makedirs(PREVIEW, exist_ok=True)
     sections = "\n".join(
-        f'<div data-page="{slug}">\n{fill(read("pages", slug + ".html") + (HUB_BAND if slug in HUB_BAND_PAGES else ""), "preview")}\n</div>' for slug, *_ in PAGES if slug != "plan")
+        f'<div data-page="{slug}">\n{fill(page_body(slug), "preview")}\n</div>' for slug, *_ in PAGES if slug != "plan")
     doc = f'''<title>That's Just Good</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 {FONTS}
@@ -518,7 +559,7 @@ def bust_caches():
         f = os.path.join(SITE, "assets", name)
         if os.path.exists(f):
             stamp[name] = hashlib.sha1(open(f, "rb").read()).hexdigest()[:10]
-    for f in glob.glob(os.path.join(SITE, "*.html")) + [os.path.join(SITE, "assets", "app.js"), os.path.join(SITE, "assets", "admin.js")]:
+    for f in glob.glob(os.path.join(SITE, "*.html")) + glob.glob(os.path.join(SITE, "blog", "*.html")) + [os.path.join(SITE, "assets", "app.js"), os.path.join(SITE, "assets", "admin.js")]:
         if not os.path.exists(f):
             continue
         t = open(f, encoding="utf-8").read()

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 760" role="img" aria-label="A notebook with checked-off good deeds and a pencil">
+  <g transform="rotate(-7 480 380)"><rect x="236" y="66" width="500" height="640" rx="34" fill="#13294B"/><rect x="272" y="86" width="446" height="600" rx="20" fill="#FFFFFF"/>
+    <g fill="#8ED1FC"><circle cx="272" cy="150" r="17"/><circle cx="272" cy="240" r="17"/><circle cx="272" cy="330" r="17"/><circle cx="272" cy="420" r="17"/><circle cx="272" cy="510" r="17"/><circle cx="272" cy="600" r="17"/></g>
+    <g fill="#FFC83D"><rect x="330" y="150" width="76" height="76" rx="18"/><rect x="330" y="286" width="76" height="76" rx="18"/><rect x="330" y="422" width="76" height="76" rx="18"/></g>
+    <g fill="none" stroke="#13294B" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"><path d="M348 190 l16 18 l30 -38"/><path d="M348 326 l16 18 l30 -38"/><path d="M348 462 l16 18 l30 -38"/></g>
+    <g stroke="#D6E3EE" stroke-width="22" stroke-linecap="round"><path d="M446 174 H660"/><path d="M446 210 H590"/><path d="M446 310 H640"/><path d="M446 346 H560"/><path d="M446 446 H664"/><path d="M446 482 H600"/></g>
+    <path d="M492 654 c-62 -40 -68 -92 -28 -100 c16 -3 26 10 28 19 c2 -9 12 -22 28 -19 c40 8 34 60 -28 100Z" fill="#FF5B4A"/></g>
+  <g transform="rotate(28 800 450)"><rect x="766" y="190" width="74" height="380" fill="#FFC83D"/><rect x="790" y="190" width="26" height="380" fill="#F2B36B"/><rect x="766" y="150" width="74" height="50" fill="#D6E3EE"/><rect x="766" y="104" width="74" height="54" rx="18" fill="#FF5B4A"/><path d="M766 570 H840 L803 668 Z" fill="#F7DDBE"/><path d="M789 631 H817 L803 668 Z" fill="#13294B"/></g>
+</svg>

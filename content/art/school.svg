@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 760" role="img" aria-label="A smiling school building with a flag">
+  <ellipse cx="500" cy="704" rx="450" ry="32" fill="#13294B" opacity=".14"/>
+  <path d="M500 40 V230" stroke="#13294B" stroke-width="16" stroke-linecap="round"/><path d="M508 48 L650 88 L508 134 Z" fill="#FFFFFF" stroke="#13294B" stroke-width="12" stroke-linejoin="round"/>
+  <rect x="90" y="360" width="820" height="344" rx="18" fill="#FFFFFF"/><rect x="90" y="360" width="820" height="40" rx="14" fill="#8ED1FC"/>
+  <path d="M290 340 L500 180 L710 340 Z" fill="#13294B"/><rect x="316" y="332" width="368" height="372" fill="#F2B36B"/>
+  <rect x="384" y="394" width="70" height="86" rx="14" fill="#13294B"/><rect x="546" y="394" width="70" height="86" rx="14" fill="#13294B"/><circle cx="432" cy="418" r="11" fill="#fff"/><circle cx="594" cy="418" r="11" fill="#fff"/>
+  <path d="M410 528 Q500 604 592 522" fill="none" stroke="#FF5B4A" stroke-width="22" stroke-linecap="round"/><path d="M446 704 v-56 a54 54 0 0 1 108 0 v56 Z" fill="#13294B"/>
+  <g fill="#8ED1FC" stroke="#13294B" stroke-width="12"><rect x="142" y="454" width="112" height="96" rx="10"/><rect x="746" y="454" width="112" height="96" rx="10"/><rect x="142" y="586" width="112" height="70" rx="10"/><rect x="746" y="586" width="112" height="70" rx="10"/></g>
+</svg>

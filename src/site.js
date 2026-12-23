@@ -280,3 +280,10 @@
     }
   }
 })();
+
+// Blog posts: share from the phone's own menu, or copy the link
+document.querySelectorAll("[data-share]").forEach((b) => b.addEventListener("click", async () => {
+  const note = b.parentElement.querySelector("[data-share-note]"), url = b.dataset.url;
+  if (navigator.share) { try { await navigator.share({ title: b.dataset.title, url }); } catch { /* closed the menu */ } return; }
+  try { await navigator.clipboard.writeText(url); note.textContent = "Link copied"; } catch { note.textContent = url; }
+}));
